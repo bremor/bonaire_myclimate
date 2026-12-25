@@ -1,6 +1,8 @@
 """Decode and classify MyClimate XML messages."""
 
 import logging
+import xml.etree.ElementTree as ET
+from enum import StrEnum
 
 from .const import MAX_MESSAGE_SIZE
 
@@ -76,3 +78,34 @@ class MessageFramer:
             del buffer[:end]
 
         return found
+
+
+class MessageType(StrEnum):
+    """Kinds of message the device sends."""
+
+    INSTALLATION = "installation"
+    ZONE_INFO = "zone_info"
+    UNKNOWN = "unknown"
+
+
+def decode(data: bytes) -> ET.Element | None:
+    """Parse one XML document; log a warning and return None if malformed.
+
+    Bytes that are not UTF-8 become U+FFFD, so a stray one in a zone name
+    does not cost the whole message.
+    """
+    try:
+        return ET.fromstring(data.decode(errors="replace"))
+    except ET.ParseError as error:
+        _LOGGER.warning("Ignoring malformed MyClimate XML message: %s", error)
+        return None
+
+
+def classify(root: ET.Element) -> MessageType:
+    """Work out what kind of message this is."""
+    response = root.findtext("response")
+    if response == "installation":
+        return MessageType.INSTALLATION
+    if response == "getzoneinfo" or root.findtext("post") == "postzoneinfo":
+        return MessageType.ZONE_INFO
+    return MessageType.UNKNOWN

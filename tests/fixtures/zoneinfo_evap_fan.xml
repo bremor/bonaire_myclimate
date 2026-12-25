@@ -1,0 +1,2 @@
+<!-- From issue #30 -->
+<myclimate><response>getzoneinfo</response><system>on</system><type>evap</type><zoneList>Common</zoneList><mode>fan</mode><fanSpeed>2</fanSpeed><roomTemp id="Common">20</roomTemp></myclimate>

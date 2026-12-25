@@ -1,0 +1,173 @@
+"""Tests for the Installation and ZoneInfo models."""
+
+import unittest
+
+from myclimate import messages
+from myclimate.models import ApplianceType, Installation, ZoneInfo
+
+from tests.fixtures import load_fixture
+
+
+def installation(name: str) -> Installation:
+    return Installation.from_xml(messages.decode(load_fixture(name)))
+
+
+def zone_info(name: str) -> ZoneInfo:
+    return ZoneInfo.from_xml(messages.decode(load_fixture(name)))
+
+
+class TestApplianceType(unittest.TestCase):
+    def test_parse(self):
+        self.assertIs(ApplianceType.parse("heat"), ApplianceType.HEAT)
+        self.assertEqual(ApplianceType.parse("hybrid"), "hybrid")
+        self.assertIsNone(ApplianceType.parse(None))
+
+
+class TestInstallation(unittest.TestCase):
+    def test_zones(self):
+        inst = installation("installation.xml")
+        self.assertEqual(
+            inst.zones,
+            {
+                ApplianceType.HEAT: ("1", "2"),
+                ApplianceType.COOL: ("1", "2"),
+                ApplianceType.EVAP: (),
+            },
+        )
+        self.assertEqual(inst.zone_names, {"1": "Living Rooms", "2": "Bedrooms"})
+
+    def test_common_only(self):
+        inst = installation("installation_common.xml")
+        self.assertEqual(inst.zones[ApplianceType.HEAT], ("Common",))
+        self.assertEqual(inst.zone_names, {"Common": "Common"})
+
+    def test_evap_only(self):
+        inst = installation("installation_evap.xml")
+        self.assertEqual(inst.zones[ApplianceType.HEAT], ())
+        self.assertEqual(inst.zones[ApplianceType.EVAP], ("Common",))
+
+    def test_missing_appliance(self):
+        root = messages.decode(
+            b"<myclimate><response>installation</response></myclimate>"
+        )
+        inst = Installation.from_xml(root)
+        self.assertEqual(inst.zones, {appliance: () for appliance in ApplianceType})
+
+    def test_empty_zone_ids_dropped(self):
+        root = messages.decode(
+            b"<myclimate><response>installation</response>"
+            b"<appliance><type>heat</type><zoneList>1,2,</zoneList></appliance>"
+            b"</myclimate>"
+        )
+        inst = Installation.from_xml(root)
+        self.assertEqual(inst.zones[ApplianceType.HEAT], ("1", "2"))
+
+
+class TestZoneInfo(unittest.TestCase):
+    def test_heat(self):
+        info = zone_info("zoneinfo_heat.xml")
+        self.assertEqual(info.system, "on")
+        self.assertEqual(info.type, ApplianceType.HEAT)
+        self.assertEqual(info.mode, "thermo")
+        self.assertIsNone(info.fan_speed)
+        self.assertEqual(info.set_point, 22)
+        self.assertEqual(info.zone_list, ("1", "2"))
+        self.assertEqual(info.raw["setPoint"], "22")
+
+    def test_fan_speed(self):
+        self.assertEqual(zone_info("zoneinfo_heat_fan.xml").fan_speed, "4")
+        info = zone_info("zoneinfo_cool_fan.xml")
+        self.assertEqual(info.fan_speed, "5")
+        self.assertIsNone(info.set_point)
+        self.assertEqual(info.zone_list, ("2",))
+
+    def test_program(self):
+        info = zone_info("zoneinfo_heat_program.xml")
+        self.assertEqual(info.type, ApplianceType.HEAT)
+        self.assertEqual(info.mode, "program")
+        self.assertEqual(info.set_point, 10)
+
+    def test_off(self):
+        self.assertEqual(zone_info("zoneinfo_off.xml").system, "off")
+
+    def test_push_form_parses(self):
+        info = zone_info("push_cool.xml")
+        self.assertEqual(info.type, ApplianceType.COOL)
+        self.assertEqual(info.set_point, 24)
+
+    def test_room_temp_is_the_last_reading(self):
+        info = zone_info("zoneinfo_heat.xml")
+        self.assertEqual(info.room_temp, 21)
+        self.assertEqual(info.room_temps, {"1": 21, "2": 21})
+
+        differing = messages.decode(
+            b"<myclimate><response>getzoneinfo</response>"
+            b'<roomTemp id="1">21</roomTemp><roomTemp id="2">20</roomTemp>'
+            b"</myclimate>"
+        )
+        info = ZoneInfo.from_xml(differing)
+        self.assertEqual(info.room_temp, 20)
+        self.assertEqual(info.room_temps, {"1": 21, "2": 20})
+
+    def test_room_temps_without_id(self):
+        root = messages.decode(
+            b"<myclimate><response>getzoneinfo</response>"
+            b"<roomTemp>21</roomTemp><roomTemp>abc</roomTemp><roomTemp>19</roomTemp>"
+            b"</myclimate>"
+        )
+        info = ZoneInfo.from_xml(root)
+        self.assertEqual(info.room_temp, 19)
+        self.assertEqual(info.room_temps, {"1": 21, "3": 19})
+
+        # Keyed by position, a reading without id can share a zone's key:
+        # the room temperature is still the last reading.
+        root = messages.decode(
+            b"<myclimate><response>getzoneinfo</response>"
+            b'<roomTemp id="2">21</roomTemp><roomTemp>20</roomTemp>'
+            b'<roomTemp id="3">18</roomTemp><roomTemp id="1">22</roomTemp>'
+            b"</myclimate>"
+        )
+        info = ZoneInfo.from_xml(root)
+        self.assertEqual(info.room_temp, 22)
+        self.assertEqual(info.room_temps, {"2": 20, "3": 18, "1": 22})
+
+    def test_evap_zone_infos(self):
+        cases = {
+            "thermo": ("thermo", None, 1),
+            "manual": ("manual", "2", None),
+            "fan": ("fan", "2", None),
+            "boost": ("boost", "8", None),
+        }
+        for name, (mode, speed, set_point) in cases.items():
+            with self.subTest(fixture=name):
+                info = zone_info(f"zoneinfo_evap_{name}.xml")
+                self.assertEqual(info.type, ApplianceType.EVAP)
+                self.assertEqual(info.mode, mode)
+                self.assertEqual(info.fan_speed, speed)
+                self.assertEqual(info.set_point, set_point)
+                self.assertEqual(info.zone_list, ("Common",))
+                self.assertEqual(info.room_temp, 20)
+                self.assertEqual(info.room_temps, {"Common": 20})
+
+    def test_unknown_type_kept(self):
+        root = messages.decode(
+            b"<myclimate><response>getzoneinfo</response>"
+            b"<type>hybrid</type></myclimate>"
+        )
+        self.assertEqual(ZoneInfo.from_xml(root).type, "hybrid")
+
+    def test_missing_and_bad_fields(self):
+        root = messages.decode(
+            b"<myclimate><response>getzoneinfo</response>"
+            b"<roomTemp>abc</roomTemp></myclimate>"
+        )
+        bad = ZoneInfo.from_xml(root)
+        self.assertIsNone(bad.room_temp)
+        self.assertEqual(bad.room_temps, {})
+        self.assertIsNone(bad.type)
+        self.assertIsNone(bad.system)
+        self.assertEqual(bad.zone_list, ())
+
+
+if __name__ == "__main__":
+    unittest.main()
