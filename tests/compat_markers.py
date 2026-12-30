@@ -3,8 +3,9 @@
 Every fallback for older Home Assistant carries a comment
 `compat(YYYY.M): <what to delete>` where it lives (code, tests, CI legs,
 tool settings), YYYY.M being the release that made it unnecessary. The
-marker test (tests/protocol/test_compat_markers.py) and the CI-leg check
-(tests/integration/test_compat.py) use this module.
+marker test (tests/protocol/test_compat_markers.py), the CI-leg check
+(tests/integration/test_compat.py) and the analytics report
+(script/analytics_report.py) use this module.
 Nothing from Home Assistant is imported; files are read as text.
 """
 
@@ -133,3 +134,12 @@ def describe_gaps(
         lines.append(f'  - {{ha: "{year}.{month}", plugin: "<replaced>", ...}}')
         lines += [f"      for {marker}" for marker in markers]
     return "\n".join(lines)
+
+
+def list_markers(root: Path = ROOT) -> list[tuple[tuple[int, int], int]]:
+    """[(release, marker count)] for every release in use, oldest first."""
+    markers, _ = scan(root)
+    counts: dict[tuple[int, int], int] = {}
+    for marker in markers:
+        counts[marker.release] = counts.get(marker.release, 0) + 1
+    return sorted(counts.items())
