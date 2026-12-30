@@ -30,7 +30,7 @@ from .discovery import DiscoveryTarget, send_discovery
 from .errors import NotConnectedError
 from .messages import DiscoveryReply, MessageType
 from .models import Installation, ZoneInfo
-from .server import DeviceServer
+from .server import DeviceServer, RawHandler
 from .tasks import TaskFactory
 from .timings import Timings
 
@@ -62,6 +62,7 @@ class Session:
         create_task: TaskFactory,
         on_zone_info: Callable[[ZoneInfo], None],
         on_change: Callable[[], None],
+        on_raw: RawHandler | None = None,
         timings: Timings | None = None,
         server_factory: Callable[..., DeviceServer] = DeviceServer,
         local_port: int = PORT_LOCAL,
@@ -71,6 +72,7 @@ class Session:
         self._create_task = create_task
         self._on_zone_info = on_zone_info
         self._on_change = on_change
+        self._on_raw = on_raw
         self._timings = timings or Timings()
         self._server_factory = server_factory
         self._local_port = local_port
@@ -127,7 +129,10 @@ class Session:
         if self._server is not None or self._stopped:
             return
         server = self._server_factory(
-            self._handle_message, self._handle_disconnect, port=self._local_port
+            self._handle_message,
+            self._handle_disconnect,
+            port=self._local_port,
+            on_raw=self._on_raw,
         )
         # Nobody may connect until we are discovering.
         server.allow_any_peer(False)

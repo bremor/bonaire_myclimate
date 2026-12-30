@@ -119,7 +119,11 @@ connections on port 10003** (the unit's connection). Firewalls and VLANs
 between the two must allow this, and in Docker Home Assistant needs host
 networking. Also check that no other app is connected to the unit.
 
-### Debug logging
+### Reporting a problem
+
+Attach a debug log. Add this to `configuration.yaml`, restart Home
+Assistant, and repeat the problem. The log shows each message to and from
+the unit, with its serial number and addresses hidden.
 
 ```yaml
 logger:
