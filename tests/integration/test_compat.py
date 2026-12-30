@@ -26,7 +26,11 @@ from custom_components.bonaire_myclimate import (
     schema,
     services,
 )
-from custom_components.bonaire_myclimate.const import DOMAIN, SERVICE_SEND_RAW
+from custom_components.bonaire_myclimate.const import (
+    DOMAIN,
+    SERVICE_SEND_RAW,
+    SERVICE_SET_ZONES,
+)
 from tests.compat_markers import (
     describe_gaps,
     minimum,
@@ -144,6 +148,26 @@ async def test_raw_command_without_call_hass(
         DOMAIN,
         SERVICE_SEND_RAW,
         {"raw_command": {"zoneList": "1"}},
+        blocking=True,
+    )
+
+    assert unit.posts[-1] == {"zoneList": "1"}
+
+
+# compat(2025.1): delete this test
+async def test_set_zones_without_call_hass(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(services, "SERVICE_CALL_HAS_HASS", False)
+    services.async_setup_services(hass)
+
+    await hass.services.async_call(
+        DOMAIN,
+        SERVICE_SET_ZONES,
+        {"zones": ["1"]},
         blocking=True,
     )
 

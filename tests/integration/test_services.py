@@ -1,17 +1,22 @@
-"""The send_raw_command service."""
+"""The integration's actions: send_raw_command and set_zones."""
+
+from dataclasses import replace
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.schema import vol
-from tests.integration.common import set_up, until
+from tests.integration.common import external, set_up, until
 from tests.sim.unit import SimulatedUnit
 
 SERVICE = "send_raw_command"
+SET_ZONES = "set_zones"
+ZONE_1 = "switch.bonaire_myclimate_zone_1"
+ZONE_2 = "switch.bonaire_myclimate_zone_2"
 
 
 async def test_raw_command_default_entry(
@@ -158,5 +163,170 @@ async def test_service_registered_once(
 
     await set_up(hass, loaded_entry)
 
-    assert list(hass.services.async_services_for_domain(DOMAIN)) == [SERVICE]
+    assert sorted(hass.services.async_services_for_domain(DOMAIN)) == [
+        SERVICE,
+        SET_ZONES,
+    ]
     assert hass.services.async_services_for_domain(DOMAIN)[SERVICE] is registered
+
+
+async def set_zones(hass: HomeAssistant, zones: object) -> None:
+    await hass.services.async_call(DOMAIN, SET_ZONES, {"zones": zones}, blocking=True)
+
+
+def zones_shown(hass: HomeAssistant) -> tuple[str, str]:
+    return (hass.states.get(ZONE_1).state, hass.states.get(ZONE_2).state)
+
+
+async def test_set_zones_swap_up_goes_through_both(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    await external(hass, unit, zoneList="1")
+    unit.posts.clear()
+
+    await set_zones(hass, ["2"])
+    await hass.async_block_till_done()
+
+    assert [post["zoneList"] for post in unit.posts] == ["1,2", "2"]
+    assert not unit.fan_off_bug_triggered
+    assert zones_shown(hass) == ("off", "on")
+
+
+async def test_set_zones_swap_down_is_direct(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    await external(hass, unit, zoneList="2")
+    unit.posts.clear()
+
+    # Numbers in YAML arrive as numbers.
+    await set_zones(hass, [1])
+    await hass.async_block_till_done()
+
+    assert [post["zoneList"] for post in unit.posts] == ["1"]
+    assert zones_shown(hass) == ("on", "off")
+
+
+async def test_set_zones_never_shows_both_during_swap(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    await external(hass, unit, zoneList="1")
+    await hass.async_block_till_done()
+    seen: list[tuple[str, str]] = []
+
+    @callback
+    def record(event: Event) -> None:
+        # Run in the loop, as each state is written, to see every step.
+        if event.data["entity_id"] in (ZONE_1, ZONE_2):
+            seen.append(zones_shown(hass))
+
+    unsubscribe = hass.bus.async_listen("state_changed", record)
+    await set_zones(hass, ["2"])
+    await hass.async_block_till_done()
+    unsubscribe()
+
+    assert seen
+    assert ("on", "on") not in seen
+    assert seen[-1] == ("off", "on")
+
+
+async def test_set_zones_nothing_to_change(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    unit.posts.clear()
+
+    await set_zones(hass, ["2", "1"])
+
+    assert unit.posts == []
+
+
+async def test_set_zones_zone_not_offered(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    unit.posts.clear()
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await set_zones(hass, ["3"])
+
+    assert raised.value.translation_domain == DOMAIN
+    assert raised.value.translation_key == "zone_unavailable"
+    assert unit.posts == []
+
+
+async def test_set_zones_needs_a_zone(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    """No zones is the last zone off, unless Common stays on."""
+    unit.posts.clear()
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await set_zones(hass, [])
+
+    assert raised.value.translation_domain == DOMAIN
+    assert raised.value.translation_key == "last_zone"
+    assert unit.posts == []
+
+
+async def test_set_zones_none_is_not_no_zones(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    """A template that renders to none must not turn every zone off."""
+    unit.posts.clear()
+
+    with pytest.raises(vol.Invalid):
+        await set_zones(hass, None)
+
+    assert unit.posts == []
+
+
+async def test_set_zones_not_loaded(hass: HomeAssistant) -> None:
+    assert await async_setup_component(hass, DOMAIN, {})
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await set_zones(hass, ["1"])
+
+    assert raised.value.translation_key == "not_loaded"
+
+
+async def test_set_zones_refused_while_off(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    await external(hass, unit, system="off")
+    unit.posts.clear()
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await set_zones(hass, ["1"])
+
+    assert raised.value.translation_key == "system_off"
+    assert unit.posts == []
+
+
+async def test_set_zones_before_the_unit_reports(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    coordinator = loaded_entry.runtime_data
+    coordinator.data = replace(coordinator.data, zone=None)
+    unit.posts.clear()
+
+    with pytest.raises(HomeAssistantError) as raised:
+        await set_zones(hass, ["1"])
+
+    assert raised.value.translation_key == "not_ready"
+    assert unit.posts == []

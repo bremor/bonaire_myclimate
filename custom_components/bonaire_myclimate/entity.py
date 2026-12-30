@@ -30,6 +30,24 @@ def not_ready() -> HomeAssistantError:
     return HomeAssistantError(translation_domain=DOMAIN, translation_key="not_ready")
 
 
+def current_zone(coordinator: BonaireCoordinator) -> ZoneInfo:
+    """The zone info to build a command from; not_ready without it."""
+    zone = coordinator.data.zone
+    if zone is None:
+        raise not_ready()
+    return zone
+
+
+async def send_command(
+    coordinator: BonaireCoordinator, build: Callable[[], Mapping[str, str]]
+) -> None:
+    """Build a command and send it; raises translated errors."""
+    try:
+        await coordinator.client.send(build())
+    except MyClimateError as error:
+        raise translated_error(error) from error
+
+
 class BonaireEntity(CoordinatorEntity[BonaireCoordinator]):
     """An entity of the unit; available while the unit can be reached.
 
@@ -53,15 +71,7 @@ class BonaireEntity(CoordinatorEntity[BonaireCoordinator]):
         )
 
     def _zone(self) -> ZoneInfo:
-        """The zone info to build a command from; not_ready without it."""
-        zone = self.coordinator.data.zone
-        if zone is None:
-            raise not_ready()
-        return zone
+        return current_zone(self.coordinator)
 
     async def _send(self, build: Callable[[], Mapping[str, str]]) -> None:
-        """Build a command and send it; raises translated errors."""
-        try:
-            await self.coordinator.client.send(build())
-        except MyClimateError as error:
-            raise translated_error(error) from error
+        await send_command(self.coordinator, build)

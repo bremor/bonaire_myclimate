@@ -85,6 +85,23 @@ replaced Wi-Fi module just works.
 
 ## Services
 
+### `bonaire_myclimate.set_zones`
+
+Turns on exactly the given zones and turns the others off, as one change.
+Use it to change zones from an automation or script: the switches show only
+the new zones throughout, and when every new zone is higher-numbered than
+every old one, Home Assistant turns the old and new zones on together for a
+moment so the fan does not cut out.
+
+```yaml
+action: bonaire_myclimate.set_zones
+data:
+  zones: ["2"]
+```
+
+`Common` is not given: it is always on, so `zones: []` turns every other
+zone off. On a system without `Common`, at least one zone must stay on.
+
 ### `bonaire_myclimate.send_raw_command`
 
 Sends fields to the unit exactly as given, for settings Home Assistant does

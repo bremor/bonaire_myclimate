@@ -72,6 +72,9 @@
     "unsupported": {
       "message": "This MyClimate system does not support that."
     },
+    "zone_unavailable": {
+      "message": "That zone is not available in the current mode."
+    },
     "timeout": {
       "message": "The MyClimate unit did not confirm the command in time."
     },
@@ -95,6 +98,20 @@
     }
   },
   "services": {
+    "set_zones": {
+      "name": "Set zones",
+      "description": "Turns on exactly the given zones and turns the others off, as one change. When every new zone is higher-numbered than every old one, the old and new zones are on together for a moment so the fan does not cut out.",
+      "fields": {
+        "zones": {
+          "name": "Zones",
+          "description": "The zones to have on, by their ID on the unit, for example 2, or 1 and 2."
+        },
+        "config_entry_id": {
+          "name": "Configuration entry",
+          "description": "The MyClimate system to send to. Optional: the loaded one is used."
+        }
+      }
+    },
     "send_raw_command": {
       "name": "Send raw command",
       "description": "Sends fields to the MyClimate unit exactly as given, without checks or merging. Use it for settings Home Assistant does not offer.",

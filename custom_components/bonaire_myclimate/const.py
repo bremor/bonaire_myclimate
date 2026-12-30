@@ -23,5 +23,7 @@ ISSUE_PORT_IN_USE: Final = "port_in_use"
 PORT_RETRY_INTERVAL: Final = 30.0
 
 SERVICE_SEND_RAW: Final = "send_raw_command"
+SERVICE_SET_ZONES: Final = "set_zones"
 ATTR_RAW_COMMAND: Final = "raw_command"
+ATTR_ZONES: Final = "zones"
 ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"
