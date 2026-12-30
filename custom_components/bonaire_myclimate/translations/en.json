@@ -9,14 +9,28 @@
         "data_description": {
           "host": "The unit's IP address. Leave empty to find the unit automatically."
         }
+      },
+      "reconfigure": {
+        "description": "Change how Home Assistant finds the unit. Leave the IP address empty to find it automatically. Home Assistant reconnects with the new setting and keeps it only if the unit answers within 30 seconds.",
+        "data": {
+          "host": "IP address"
+        },
+        "data_description": {
+          "host": "The unit's IP address. Leave empty to find the unit automatically."
+        }
       }
     },
     "error": {
       "cannot_connect": "No MyClimate unit answered. Check that it is powered on, that no other app is connected to it, and that nothing else uses TCP port 10003. Found automatically, the unit must be on the same network as Home Assistant; if you gave an IP address, check it is the unit's.",
-      "invalid_host": "Enter an IPv4 address, such as 192.168.1.50, or leave it empty."
+      "entry_busy": "Home Assistant is setting up or unloading Bonaire MyClimate. Try again in a moment; if this keeps happening, restart Home Assistant.",
+      "invalid_host": "Enter an IPv4 address, such as 192.168.1.50, or leave it empty.",
+      "port_in_use": "TCP port 10003 is in use, so the unit cannot connect back. Another integration, or another Home Assistant on the same host, is using it."
     },
     "abort": {
-      "single_instance_allowed": "Bonaire MyClimate is already configured. Only one system is supported."
+      "entry_removed": "Bonaire MyClimate was deleted, so there is nothing to reconfigure.",
+      "single_instance_allowed": "Bonaire MyClimate is already configured. Only one system is supported.",
+      "reconfigure_in_progress": "Another Reconfigure is testing the unit. Try again once it has finished.",
+      "reconfigure_successful": "The way Home Assistant finds the unit was changed."
     }
   },
   "issues": {
@@ -26,7 +40,7 @@
     },
     "power_cycle_module": {
       "title": "Bonaire MyClimate cannot reach the unit",
-      "description": "The unit has not answered for about five minutes. It allows one local connection at a time: first close any other app connected to it. If that does not help, power-cycle the Wi-Fi module (switch the unit off at the wall for a few seconds). If you gave the unit's IP address, check it has not changed. This notice clears once the connection has held for about 30 seconds."
+      "description": "The unit has not answered for about five minutes. It allows one local connection at a time: first close any other app connected to it. If that does not help, power-cycle the Wi-Fi module (switch the unit off at the wall for a few seconds). If you gave the unit's IP address, check it has not changed, and change it with Reconfigure on the integration if it has (or delete the integration and add it again). This notice clears once the connection has held for about 30 seconds."
     }
   },
   "exceptions": {

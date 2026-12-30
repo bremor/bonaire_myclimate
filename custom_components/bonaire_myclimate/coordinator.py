@@ -273,7 +273,8 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
                 self._warned_host = stored
                 _LOGGER.warning(
                     "The stored MyClimate address %r is not an IPv4 address the "
-                    "unit could have; finding the unit automatically",
+                    "unit could have; finding the unit automatically. Correct "
+                    "or clear it with Reconfigure",
                     stored,
                 )
             return None

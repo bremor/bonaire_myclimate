@@ -71,6 +71,18 @@ with a Repairs issue; the coordinator starts and stops the client and owns
 that retry, so stopping ends it before the issue is cleared. The
 coordinator also sets the device's firmware version and serial.
 
+Reconfigure keeps a new address only if the unit answers with it. The
+running entry holds the port and the unit's one session, so the flow
+unloads it, tests the address with its own client, as when adding the
+unit, writes the address only once that client had a session, and
+reloads the entry whatever happened (not while Home Assistant stops).
+The data is written once, after the test, so a failure, a cancelled
+step, a reload or a restart leaves nothing to undo. The flow waits only
+on the client it owns. A second Reconfigure is refused until the first
+one's reload has finished, so it never races that reload for the port,
+and an entry being set up or unloaded is not tested, as Home Assistant
+cannot unload it then.
+
 ## Rules not to break
 
 - **One request at a time** on a connection. The unit's replies carry no

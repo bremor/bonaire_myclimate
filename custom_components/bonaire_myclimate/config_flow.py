@@ -5,16 +5,26 @@ import logging
 from collections.abc import Coroutine
 from typing import Any
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntryState,
+    ConfigFlow,
+    ConfigFlowResult,
+    OperationNotAllowed,
+    UnknownEntry,
+)
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant
 
 from .const import CONNECT_TIMEOUT, DOMAIN, NAME
-from .coordinator import async_get_discovery_targets, parse_host
+from .coordinator import BonaireConfigEntry, async_get_discovery_targets, parse_host
 from .myclimate import DiscoveryTarget, MyClimateClient, MyClimateState
 from .schema import vol
 
 _LOGGER = logging.getLogger(__name__)
+
+# Set in hass.data while a Reconfigure test and the reload after it run:
+# one at a time, as each needs the port.
+RECONFIGURE_TESTING = f"{DOMAIN}_reconfigure_testing"
 
 
 def _host_schema(default: str | None) -> vol.Schema:
@@ -93,3 +103,98 @@ class BonaireConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="user", data_schema=_host_schema(suggestion), errors=errors
         )
+
+    # compat(2024.6): drop the README's note on reconfigure before 2024.6
+    async def async_step_reconfigure(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
+        """Change the unit's address, or clear it for automatic.
+
+        The address is saved only if the unit answers: see
+        `_async_change_host`.
+
+        Before Home Assistant 2024.6 a single-entry integration's reconfigure
+        aborts before this step runs; there, the entry is removed and added
+        again (README).
+        """
+        entries = self.hass.config_entries
+        if (entry := entries.async_get_entry(self.context["entry_id"])) is None:
+            return self.async_abort(reason="entry_removed")
+        errors: dict[str, str] = {}
+        suggestion = entry.data.get(CONF_HOST)
+        if user_input is not None:
+            suggestion = user_input.get(CONF_HOST)
+            try:
+                host = parse_host(suggestion)
+            except ValueError:
+                errors[CONF_HOST] = "invalid_host"
+            else:
+                if self.hass.data.get(RECONFIGURE_TESTING):
+                    return self.async_abort(reason="reconfigure_in_progress")
+                error = await self._async_change_host(entry, host)
+                if entries.async_get_entry(entry.entry_id) is None:
+                    return self.async_abort(reason="entry_removed")
+                if error is None:
+                    return self.async_abort(reason="reconfigure_successful")
+                errors["base"] = error
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_host_schema(suggestion),
+            errors=errors,
+        )
+
+    async def _async_change_host(
+        self, entry: BonaireConfigEntry, host: str | None
+    ) -> str | None:
+        """Test `host` and save it if the unit answers; the error key, or None.
+
+        The entry holds the port and the unit's only session, so it is
+        unloaded for the test and always reloaded afterwards. The address
+        is saved only after a successful test, so nothing needs undoing.
+        """
+        hass = self.hass
+        entries = hass.config_entries
+        if not entry.state.recoverable:
+            return "entry_busy"
+        if entry.state is ConfigEntryState.LOADED and not entry.runtime_data.listening:
+            return "port_in_use"
+        hass.data[RECONFIGURE_TESTING] = True
+        unload: asyncio.Task[bool] | None = None
+        try:
+            if entry.state is ConfigEntryState.LOADED:
+                # Shielded, so a cancelled step cannot stop it halfway.
+                unload = hass.async_create_task(entries.async_unload(entry.entry_id))
+                if not await asyncio.shield(unload):
+                    return "cannot_connect"
+            if not await async_find_unit(hass, host):
+                return "cannot_connect"
+            if entries.async_get_entry(entry.entry_id) is None:
+                return "cannot_connect"
+            entries.async_update_entry(entry, data=_entry_data(host))
+            return None
+        except (OperationNotAllowed, UnknownEntry):
+            _LOGGER.debug("Cannot unload the entry to test the unit", exc_info=True)
+            return "cannot_connect"
+        finally:
+            # No await, so this also runs when the step is cancelled.
+            task = hass.async_create_task(
+                self._async_reload(entry.entry_id, unload),
+                "bonaire_myclimate reconfigure reload",
+            )
+            task.add_done_callback(lambda _: hass.data.pop(RECONFIGURE_TESTING, None))
+
+    async def _async_reload(
+        self, entry_id: str, unload: asyncio.Task[bool] | None
+    ) -> None:
+        """Reload the entry after a test; the next Reconfigure waits for it.
+
+        Skipped while Home Assistant stops: the next start loads the entry.
+        """
+        if unload is not None:
+            # Let an unload still in progress finish first.
+            await asyncio.gather(unload, return_exceptions=True)
+        entries = self.hass.config_entries
+        if self.hass.is_stopping or entries.async_get_entry(entry_id) is None:
+            return
+        await entries.async_reload(entry_id)
