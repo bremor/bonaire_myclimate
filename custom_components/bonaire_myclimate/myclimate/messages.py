@@ -13,6 +13,9 @@ _DISCOVERY_REQUEST = (
     "<myclimate><get>discovery</get><ip>{}</ip>"
     "<platform>android</platform><version>1.0.0</version></myclimate>"
 )
+INSTALLATION_REQUEST = b"<myclimate><get>installation</get></myclimate>"
+ZONE_INFO_REQUEST = b"<myclimate><get>getzoneinfo</get></myclimate>"
+DELETE_REQUEST = b"<myclimate><delete>connection</delete></myclimate>"
 
 
 class MessageFramer:

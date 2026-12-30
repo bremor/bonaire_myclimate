@@ -24,9 +24,8 @@ DISCOVERY_REPLY_DELAY = 1.3
 INSTALLATION_DELAY = 1.4
 ZONE_INFO_DELAY = 1.3
 PUSH_CYCLE = 22.5
-# A session with no request for this long is dead: between the last push
-# seen (~223 s) and the first failed request (606 s) on a real unit;
-# 240 s as issue #24 reported.
+# The unit drops a session left without requests for about four minutes
+# (issue #24).
 IDLE_LIMIT = 240.0
 # After a delete: one more push, then the connection is closed.
 DELETE_PUSH_DELAY = 1.4

@@ -13,7 +13,8 @@ client `192.0.2.30`.
 
 The client broadcasts a discovery request to UDP port 10001. The unit
 answers by connecting to the client on TCP port 10003, from the address in
-its reply; the client never dials the unit.
+its reply; the client never dials the unit. The unit answers each request
+on that connection within a couple of seconds.
 
 The reply's `port` (10002) accepts a direct connection only while a
 connect-back session is open, and that connection gets no pushes, so it is
@@ -90,6 +91,10 @@ A push, sent unasked, has the same fields with `<post>postzoneinfo</post>`
 in place of `<response>getzoneinfo</response>`. Fields other than `system`
 may be absent.
 
+### Delete
+
+`<myclimate><delete>connection</delete></myclimate>` ends the session.
+
 ## Fields and values
 
 | Field | Values |
@@ -112,7 +117,24 @@ may be absent.
 | evap | `manual`, `fan` | – | `1`–`8` |
 | evap | `boost` | – | `8` |
 
+## Session
+
+- Handshake: the unit connects a few seconds after the discovery broadcast,
+  sends its discovery reply, then answers `installation` and `getzoneinfo`.
+- Pushes: the unit also pushes zone info on its own, even with nothing
+  changed. A change made at the wall arrives within seconds.
+- Idle limit: a session lives as long as requests keep coming. With none,
+  the unit stops pushing after about four minutes and goes silent; it never
+  closes the connection, and the next request gets a TCP reset.
+- Ignored requests: every hour or two, the unit ignores a `getzoneinfo`
+  even though the session is still working. Asking again on the same
+  connection can get an answer (seen on an evap unit, PR #48).
+- Delete: the unit pushes zone info once more, then closes the connection.
+
 ## Unknowns
 
 - What the discovery reply's `status` means.
+- Whether a request soon after the pushes stop revives an idle session.
+- Why the unit occasionally ignores a request, and whether asking again
+  always gets an answer.
 - Whether evap `thermo`'s `setPoint` is a level rather than °C (PR #42).

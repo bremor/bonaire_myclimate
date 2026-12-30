@@ -1,0 +1,43 @@
+"""How long the client waits for the unit, and how often it retries."""
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Timings:
+    """Timeouts and intervals, in seconds; tests scale these down."""
+
+    discovery_timeout: float = 10.0
+    response_timeout: float = 5.0
+    # The unit sometimes ignores a request on a working session, so ask
+    # this many times before treating the session as lost.
+    zone_info_attempts: int = 3
+    # A live session with no request for this long gets a zone info
+    # request: the unit stops serving a session left idle for about 4
+    # minutes (see docs/protocol.md).
+    keepalive_interval: float = 30.0
+    # A session must last this long before the failures before it are
+    # forgotten; one lost sooner counts as a failed reconnect.
+    stable_after: float = 30.0
+    # (failing for at least, then attempts start at most this often):
+    # every discovery timeout for the first 2 minutes, then every 30 s,
+    # then every 60 s.
+    reconnect_intervals: tuple[tuple[float, float], ...] = (
+        (120.0, 30.0),
+        (300.0, 60.0),
+    )
+    # The unit closes the connection about 2.4 s after a delete; a stop
+    # that waits for it waits at most this long.
+    quiet_period: float = 3.0
+
+    def reconnect_interval(self, failing_for: float) -> float:
+        """How far apart attempts start once reconnecting has failed this long.
+
+        At least `discovery_timeout`, so an attempt that fails at once
+        cannot spin.
+        """
+        interval = 0.0
+        for after, every in self.reconnect_intervals:
+            if failing_for >= after:
+                interval = every
+        return max(interval, self.discovery_timeout)
