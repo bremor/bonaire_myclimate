@@ -1,10 +1,14 @@
-"""Build and validate the field dicts for postzoneinfo commands."""
+"""Build and validate the field dicts for postzoneinfo commands, and
+confirm them against what the unit reports."""
 
+import logging
 from collections.abc import Mapping
 
 from .const import FAN_SPEEDS
-from .errors import InvalidCommandError, InvalidCommandReason
+from .errors import CommandNotAppliedError, InvalidCommandError, InvalidCommandReason
 from .models import ApplianceType, Installation, ZoneInfo
+
+_LOGGER = logging.getLogger(__name__)
 
 TEMPERATURE_MIN = 10
 TEMPERATURE_MAX = 32
@@ -199,3 +203,33 @@ def zone_off(zone: ZoneInfo, zone_id: str) -> dict[str, str]:
             InvalidCommandReason.LAST_ZONE, "The last active zone cannot be off"
         )
     return {"zoneList": join_zones(remaining)}
+
+
+def _same(name: str, reported: str | None, wanted: str | None) -> bool:
+    if name == "zoneList" and reported is not None and wanted is not None:
+        return set(reported.split(",")) == set(wanted.split(","))
+    return reported == wanted
+
+
+def confirm(fields: Mapping[str, str], before: ZoneInfo, after: ZoneInfo) -> None:
+    """Check an acknowledged command against the zone info that followed it.
+
+    `before` is the zone info from before the command, `after` the one asked
+    for after its ack. An ack is no proof: a field still at its value from
+    `before` was not applied, and raises CommandNotAppliedError. A field at
+    a third value was changed by someone else meanwhile, which counts as
+    done.
+    """
+    not_applied: dict[str, tuple[str | None, str]] = {}
+    for name, wanted in fields.items():
+        value = after.field(name)
+        if _same(name, value, wanted):
+            continue
+        if _same(name, value, before.field(name)):
+            not_applied[name] = (value, wanted)
+        else:
+            _LOGGER.debug(
+                "%s changed elsewhere to %r while %r was asked for", name, value, wanted
+            )
+    if not_applied:
+        raise CommandNotAppliedError(not_applied)

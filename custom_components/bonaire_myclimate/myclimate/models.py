@@ -106,3 +106,7 @@ class ZoneInfo:
     @property
     def is_on(self) -> bool:
         return self.system == "on"
+
+    def field(self, name: str) -> str | None:
+        """Raw protocol value of a post field."""
+        return self.raw.get(name)

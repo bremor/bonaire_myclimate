@@ -134,7 +134,8 @@ messages carry no request id.
 
 Each type remembers its own mode and set point, restored when switching
 back to it; the zone selection is shared by all types. Zone changes sent
-while off are acknowledged but not applied.
+while off are acknowledged but not applied, and a zone change sent in
+`program` keeps `program`.
 
 ## Session
 
@@ -148,7 +149,12 @@ while off are acknowledged but not applied.
 - Ignored requests: every hour or two, the unit ignores a `getzoneinfo`
   even though the session is still working. Asking again on the same
   connection can get an answer (seen on an evap unit, PR #48).
-- Commands: the unit acknowledges a post within about a second.
+- Commands: the unit acknowledges a post within about a second. It answers
+  requests in order, so the zone info asked for after an ack shows the
+  command; a push may still carry the state from before it.
+- An ack is no proof that a field was applied; the zone info after it
+  shows what the unit did. For example, a change made at the wall at the
+  same moment can win.
 - Delete: the unit pushes zone info once more, then closes the connection.
 
 ## Unknowns

@@ -4,7 +4,12 @@ import unittest
 from dataclasses import replace
 
 from myclimate import commands, messages
-from myclimate.errors import InvalidCommandError, InvalidCommandReason
+from myclimate.errors import (
+    CommandFailure,
+    CommandNotAppliedError,
+    InvalidCommandError,
+    InvalidCommandReason,
+)
 from myclimate.models import ApplianceType, Installation, ZoneInfo
 
 from tests.fixtures import load_fixture
@@ -429,6 +434,40 @@ class TestCommands(unittest.TestCase):
                         ctx.exception.reason,
                         InvalidCommandReason.UNSUPPORTED,
                     )
+
+
+def reported(**fields: str) -> ZoneInfo:
+    body = "".join(f"<{key}>{value}</{key}>" for key, value in fields.items())
+    return ZoneInfo.from_xml(
+        messages.decode(
+            f"<myclimate><response>getzoneinfo</response>{body}</myclimate>".encode()
+        )
+    )
+
+
+class TestConfirm(unittest.TestCase):
+    def test_applied(self):
+        before = reported(setPoint="20", zoneList="1")
+        after = reported(setPoint="22", zoneList="1,2")
+        commands.confirm({"setPoint": "22", "zoneList": "1,2"}, before, after)
+
+    def test_zone_list_order_does_not_matter(self):
+        commands.confirm({"zoneList": "1,2"}, reported(), reported(zoneList="2,1"))
+
+    def test_field_at_its_old_value_was_not_applied(self):
+        before = reported(system="off", zoneList="1", setPoint="20")
+        after = reported(system="off", zoneList="1", setPoint="22")
+        with self.assertRaises(CommandNotAppliedError) as ctx:
+            commands.confirm({"zoneList": "1,2", "setPoint": "22"}, before, after)
+        self.assertEqual(ctx.exception.reason, CommandFailure.NOT_APPLIED)
+        self.assertEqual(ctx.exception.fields, {"zoneList": ("1", "1,2")})
+        self.assertIn("zoneList", str(ctx.exception))
+
+    def test_third_value_was_changed_elsewhere(self):
+        before = reported(setPoint="21")
+        after = reported(setPoint="20")
+        with self.assertLogs("myclimate.commands", "DEBUG"):
+            commands.confirm({"setPoint": "22"}, before, after)
 
 
 if __name__ == "__main__":

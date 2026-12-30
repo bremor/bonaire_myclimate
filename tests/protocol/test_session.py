@@ -9,9 +9,11 @@ import unittest
 from dataclasses import replace
 from typing import Any, ClassVar
 
+from myclimate import commands
 from myclimate.channel import ConnectionLost
 from myclimate.const import IPV4_PATTERN
 from myclimate.discovery import DiscoveryTarget
+from myclimate.errors import CommandNotAppliedError
 from myclimate.models import ApplianceType
 from myclimate.server import DeviceServer
 from myclimate.session import Session
@@ -514,6 +516,39 @@ class TestPosts(SessionTestCase):
         self.assertEqual(ack.findtext("result"), "ok")
         self.assertEqual(self.unit.posts, [{"setPoint": "24"}])
         self.assertEqual((await session.channel.get_zone_info()).set_point, 24)
+
+    async def test_zone_change_while_off_is_acked_but_not_applied(self):
+        self.unit.state["system"] = "off"
+        session = await self.start_session()
+        await until(lambda: self.live)
+        before = await session.channel.get_zone_info()
+        fields = {"zoneList": "2"}
+        await session.channel.post(fields)
+        after = await session.channel.get_zone_info()
+        with self.assertRaises(CommandNotAppliedError) as ctx:
+            commands.confirm(fields, before, after)
+        self.assertEqual(ctx.exception.fields, {"zoneList": ("1,2", "2")})
+
+    async def test_type_switch_restores_that_types_own_set_point(self):
+        session = await self.start_session()
+        await until(lambda: self.live)
+        installation = session.installation
+        heat = await session.channel.get_zone_info()
+        fields = commands.cool(installation, heat)
+        await session.channel.post(fields)
+        cool = await session.channel.get_zone_info()
+        commands.confirm(fields, heat, cool)
+        self.assertEqual((cool.type, cool.set_point), (ApplianceType.COOL, 24))
+
+        # Back to heat at a new temperature, in one post.
+        fields = commands.with_temperature(commands.heat(installation, cool), cool, 20)
+        await session.channel.post(fields)
+        final = await session.channel.get_zone_info()
+        commands.confirm(fields, cool, final)
+        self.assertEqual(
+            (final.type, final.mode, final.set_point),
+            (ApplianceType.HEAT, "thermo", 20),
+        )
 
     async def test_post_without_ack_ends_the_session(self):
         self.unit.answer_posts = False

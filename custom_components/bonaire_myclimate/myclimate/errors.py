@@ -7,6 +7,7 @@ class CommandFailure(StrEnum):
     """Why a command did not take effect."""
 
     REJECTED = "rejected"
+    NOT_APPLIED = "not_applied"
 
 
 class InvalidCommandReason(StrEnum):
@@ -30,11 +31,22 @@ class NotConnectedError(MyClimateError):
 
 
 class CommandError(MyClimateError):
-    """The device did not accept a command."""
+    """The device did not accept a command, or did not apply it."""
 
     def __init__(self, reason: CommandFailure, message: str | None = None) -> None:
         super().__init__(message or reason.value)
         self.reason = reason
+
+
+class CommandNotAppliedError(CommandError):
+    """The unit acknowledged the command but its next report disagreed.
+
+    `fields` maps each field to (value the unit reported, value requested).
+    """
+
+    def __init__(self, fields: dict[str, tuple[str | None, str]]) -> None:
+        super().__init__(CommandFailure.NOT_APPLIED, f"Not applied: {fields}")
+        self.fields = fields
 
 
 class InvalidCommandError(MyClimateError, ValueError):

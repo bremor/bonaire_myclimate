@@ -75,6 +75,8 @@ class TestZoneInfo(unittest.TestCase):
         self.assertEqual(info.set_point, 22)
         self.assertEqual(info.zone_list, ("1", "2"))
         self.assertEqual(info.raw["setPoint"], "22")
+        self.assertEqual(info.field("setPoint"), "22")
+        self.assertIsNone(info.field("fanSpeed"))
 
     def test_fan_speed(self):
         self.assertEqual(zone_info("zoneinfo_heat_fan.xml").fan_speed, "4")
