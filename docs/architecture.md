@@ -1,10 +1,12 @@
 # Architecture
 
-The **protocol package**, `custom_components/bonaire_myclimate/myclimate`,
-talks to the unit and knows nothing about Home Assistant: it imports nothing
-from it, and its tests run on the standard library alone. The wire format
-and what the unit does are in [protocol.md](protocol.md); this page covers
-how the package uses them.
+Two layers. The **protocol package**,
+`custom_components/bonaire_myclimate/myclimate`, talks to the unit and knows
+nothing about Home Assistant: it imports nothing from it, and its tests run
+on the standard library alone. The **Home Assistant layer** (the other
+modules in `custom_components/bonaire_myclimate`) turns its state into
+entities and its methods into services. The wire format and what the unit
+does are in [protocol.md](protocol.md).
 
 ## Who owns what
 
@@ -16,6 +18,8 @@ how the package uses them.
 | `CommandQueue` | Which command runs next: merging, the merge window, the zone bridge, verification, deadlines, and the `pending` fields of commands not yet finished. |
 | `commands` | Builds and validates the fields of a command (pure functions). |
 | `messages`, `models` | Builds requests and parses the unit's messages. |
+| `BonaireCoordinator` | The client's state as Home Assistant data (`BonaireData`, with the pending fields applied), and availability after repeated failures. |
+| Entities | Show `BonaireData` and build commands through `commands`; they hold no connection state. |
 
 `Session` owns connection state, `CommandQueue` owns command state, and
 neither reads the other's: the queue sees the session only through the
@@ -42,8 +46,11 @@ channel and the latest zone info.
    reconnect, so a unit that keeps dropping the session shows as failing.
 7. **Backoff.** Each failed attempt counts. Attempts start at most every
    10 s for the first two minutes, then every 30 s, then every 60 s.
+   After three failures in a row the entities become unavailable; they
+   come back once a session is stable.
 
-The values are in `Timings`; tests scale them down.
+The values are in `Timings`, and the Home Assistant layer's own in the
+coordinator's `Thresholds`; tests scale both down.
 
 ## Rules not to break
 
@@ -98,4 +105,10 @@ The values are in `Timings`; tests scale them down.
 - **Pending fields are shown until the command finishes**, so controls do
   not bounce back while it runs. A field changed elsewhere meanwhile stops
   being pending, so a change at the wall is never hidden.
+  `ZoneInfo.with_fields` shows them over the reported zone info. During a
+  type switch it shows no mode or set point the switch does not set, as
+  the new type's own are unknown until the unit reports them, and keeps
+  the zones as reported, which hold for every type. Turning on shows no
+  target temperature until the unit reports it, unless one was sent: the
+  set point reported while off is a placeholder.
 - **The protocol package imports nothing from Home Assistant.**

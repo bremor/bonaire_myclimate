@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import logging
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 
 from tests.fixtures import load_fixture
 
@@ -58,6 +59,9 @@ class SimulatedUnit:
     - `close_after_delete = False`: the connection stays open after a
       delete.
     - `push_now()`: push the current state now, as the cycle does.
+    - `external_change(**fields)`: a change made at the wall, pushed unless
+      `push=False`.
+    - `after_post(fields)`: called once a post is applied, before its ack.
     - `close_after`: close each connection this long after it is made
       (before `time_scale`); None never does.
     - `idle_limit`: see the module docstring; None keeps every session.
@@ -92,6 +96,7 @@ class SimulatedUnit:
         self.posts: list[dict[str, str]] = []
         self.answer_posts = True
         self.ack_script: list[tuple[float, str | None]] = []
+        self.after_post: Callable[[dict[str, str]], None] | None = None
         self.fan_off_bug_triggered = False
         self.close_after_delete = True
         self.connections = 0
@@ -145,6 +150,12 @@ class SimulatedUnit:
         """Push the current state now, unless the session is dead."""
         if not self._is_dead():
             self._write(self.zone_info_xml(push=True))
+
+    def external_change(self, *, push: bool = True, **fields: str) -> None:
+        """A change made at the wall; pushed unless told not to."""
+        self.state.update(fields)
+        if push:
+            self.push_now()
 
     def _load_state(self, data: bytes) -> None:
         root = ET.fromstring(data.decode())
@@ -349,6 +360,8 @@ class SimulatedUnit:
                 delay, result = ACK_DELAY, "ok"
             if result == "ok":
                 self.apply_post(fields)
+                if self.after_post is not None:
+                    self.after_post(fields)
             if result is None:
                 return
             ack = (

@@ -1,9 +1,12 @@
 send_raw_command:
-  name: Send Raw Command
-  decsription: Send a raw command to the Bonaire MyClimate Wi-Fi module.
   fields:
     raw_command:
-      name: Raw Command
-      description: Raw command to send to the Bonaire MyClimate Wi-Fi module.
       required: true
-      example: '{system: "on", zoneList: "1,2"}'
+      example: '{"system": "on", "zoneList": "1,2"}'
+      selector:
+        object:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: bonaire_myclimate

@@ -1,25 +1,21 @@
-"""Config flow for Bonaire MyClimate integration."""
-import logging
-import voluptuous as vol
+"""Config flow: add the single MyClimate system."""
 
-from homeassistant import config_entries#, core
-from .const import DEVICE_NAME, DOMAIN
+from typing import Any
 
-_LOGGER = logging.getLogger(__name__)
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+
+from .const import DOMAIN, NAME
 
 
-class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
-    """Handle a config flow for Bonaire MyClimate."""
+class BonaireConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Confirm, then create the entry; setup finds the unit."""
 
     VERSION = 1
-    CONNECTION_CLASS = config_entries.CONN_CLASS_LOCAL_PUSH
 
-    async def async_step_user(self, user_input=None):
-        """Handle the initial step."""
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
-
+    async def async_step_user(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> ConfigFlowResult:
         if user_input is not None:
-            return self.async_create_entry(title=DEVICE_NAME, data=user_input)
-
+            return self.async_create_entry(title=NAME, data={})
         return self.async_show_form(step_id="user")

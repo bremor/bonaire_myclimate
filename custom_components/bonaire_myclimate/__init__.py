@@ -1,51 +1,70 @@
 """The Bonaire MyClimate integration."""
+
 import asyncio
 
-from homeassistant.components.network import async_get_source_ip
-from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
+from homeassistant.core import Event, HomeAssistant
+from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
 
-from .BonairePyClimate import hub
-from .const import DOMAIN
+from .const import CONNECT_TIMEOUT, DOMAIN
+from .coordinator import BonaireConfigEntry, BonaireCoordinator, BonaireData
+from .myclimate.const import PORT_LOCAL
+from .services import async_setup_services
 
-PLATFORMS = ["climate"]
+PLATFORMS = [Platform.CLIMATE]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-async def async_setup(hass: HomeAssistant, config: dict):
-    """Set up the Bonaire MyClimate component."""
-    hass.data.setdefault(DOMAIN, {})
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the services once, whether or not an entry is loaded."""
+    async_setup_services(hass)
     return True
 
 
-async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up the Bonaire MyClimate from a config entry."""
-    local_ip = await async_get_source_ip(hass)
-    hass.data[DOMAIN][entry.entry_id] = hub.Hub(hass, local_ip)
+async def async_setup_entry(hass: HomeAssistant, entry: BonaireConfigEntry) -> bool:
+    """Start the client, wait for the unit, then set up the platforms."""
+    coordinator = BonaireCoordinator(hass, entry)
+    client = coordinator.client
+    try:
+        await client.start()
+    except OSError as error:
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="port_in_use",
+            translation_placeholders={"port": str(PORT_LOCAL)},
+        ) from error
+    entry.async_on_unload(client.stop)
+    try:
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            state = await client.wait_ready()
+    except TimeoutError as error:
+        # Free the port now; every retry needs it.
+        await client.stop()
+        raise ConfigEntryNotReady(
+            translation_domain=DOMAIN,
+            translation_key="no_response",
+        ) from error
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    async def stop_client(_event: Event) -> None:
+        # Ends the unit's only local session cleanly on shutdown.
+        await client.stop()
 
-    async def send_raw_command(call):
-        """Handle the service call."""
-        command = call.data.get("raw_command")
-
-        await hass.data[DOMAIN][entry.entry_id].async_send_commands(command)
-
-    hass.services.async_register(DOMAIN, "send_raw_command", send_raw_command)
-
-    return True
-
-
-async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry):
-    """Unload a config entry."""
-    unload_ok = all(
-        await asyncio.gather(
-            *[
-                hass.config_entries.async_forward_entry_unload(entry, component)
-                for component in PLATFORMS
-            ]
-        )
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, stop_client)
     )
-    if unload_ok:
-        hass.data[DOMAIN].pop(entry.entry_id)
 
-    return unload_ok
+    coordinator.async_set_updated_data(BonaireData.of(state))
+    # compat(2024.6): delete this comment. Before 2024.6 ConfigEntry has no
+    # runtime_data, so this sets a plain attribute that unloading never
+    # clears; readers check that the entry is loaded first.
+    entry.runtime_data = coordinator
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: BonaireConfigEntry) -> bool:
+    """Unload the platforms; the client stops through `async_on_unload`."""
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

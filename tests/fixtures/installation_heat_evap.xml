@@ -1,0 +1,1 @@
+<myclimate><response>installation</response><appliance><type>heat</type><zoneList>1,2</zoneList></appliance><appliance><type>evap</type><zoneList>Common</zoneList></appliance><zoneName id="1">Living Rooms</zoneName><zoneName id="2">Bedrooms</zoneName></myclimate>

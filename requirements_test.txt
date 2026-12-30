@@ -1,2 +1,4 @@
+pytest-homeassistant-custom-component==0.13.375
+pytest-cov==7.1.0
 ruff==0.17.8
 mypy==2.5.0

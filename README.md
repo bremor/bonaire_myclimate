@@ -1,53 +1,78 @@
-# Bonaire My Climate Custom Component
-
-This Home Assistant custom component is a reverse engineered implementation of the "My Climate" iOS/Android app which is used to control the Wi-Fi module of a Bonaire heating and/or cooling system.
-This is in no way associated with the company Bonaire and comes with no guarantees or warranty. Use at your own risk.
-
-## Installation
+# Bonaire MyClimate
 
 [![hacs][hacsbadge]][hacs]
 
-Install via HACS.
+A Home Assistant integration for the Wi-Fi module of Bonaire heating and
+cooling systems. It talks to the module over your local network; the Bonaire
+cloud is not used.
 
-## Prerequisites
+It is a reverse engineered implementation and is in no way associated with
+Bonaire. It comes with no guarantees or warranty. Use at your own risk. The
+protocol as far as it is known is in [docs/protocol.md](docs/protocol.md).
 
-- You must have the Bonaire Wi-Fi Module installed and connected to your Wi-Fi.
-- You must not have your iOS/Android app connected to the module.
+## What it does
 
-## Configuration
+- One climate entity for the whole system: on/off, heat, cool and fan only,
+  the target temperature, zones as presets, and heat modes and fan speeds as
+  fan modes.
+- Only the modes your unit has, detected from its installation.
+- Changes made at the wall controller show up within seconds.
 
-After you have installed the custom component (see above):
-1. Goto the `Configuration` -> `Integrations` page.  
-2. On the bottom right of the page, click on the `+ Add Integration` sign to add an integration.
-3. Search for `Bonaire MyClimate`. (If you don't see it, try refreshing your browser page to reload the cache.)
-4. Click `Submit` so add the integration.
+Tested on a heat and cool unit with two zones (firmware 1.2.3). Evaporative
+cooling is supported from user reports but has not been tried on hardware.
 
-## Troubleshooting
+## Requirements
 
-Please set your logging for the custom_component to debug:
+- Home Assistant 2024.4.1 or newer, set to Celsius.
+- The Bonaire Wi-Fi module on the same network as Home Assistant; one unit
+  per network.
+- **The unit allows one local client at a time.** Home Assistant takes it,
+  so close any other app connected to the unit.
+
+## Installation
+
+- **HACS:** search for "Bonaire MyClimate", download it and restart Home
+  Assistant.
+- **By hand:** copy `custom_components/bonaire_myclimate` into your
+  `custom_components` directory and restart Home Assistant.
+
+## Setup
+
+**Settings > Devices & services > Add integration**, search for "Bonaire
+MyClimate" and submit. Home Assistant then looks for the unit and waits up to
+30 seconds for it; if no unit answers, it keeps trying.
+
+## Entities
+
+- `climate.bonaire_myclimate`: the whole system. Its presets are the
+  combinations of your zones, such as `1,2`; its fan modes are `econ`,
+  `thermo` and `boost` for heat, and otherwise the fan speeds.
+
+The entity IDs are fixed and do not depend on the unit's serial, so a
+replaced Wi-Fi module just works.
+
+## Services
+
+### `bonaire_myclimate.send_raw_command`
+
+Sends fields to the unit exactly as given, for settings Home Assistant does
+not offer. It bypasses every check, so a command the unit ignores is not
+reported. The unit's state is read straight afterwards, so the entities
+show what the unit did.
+
 ```yaml
-logger:
-  default: warn
-  logs:
-    custom_components.bonaire_myclimate: debug
+action: bonaire_myclimate.send_raw_command
+data:
+  raw_command:
+    system: "on"
+    zoneList: "1,2"
 ```
-
-## Running tests
-
-The test suite uses Python's standard library and does not require a Home
-Assistant installation. From the repository root, run:
-
-```console
-python -B -m unittest discover -s tests -v
-```
-
-On systems where Python is installed as `python3`, use `python3` in place of
-`python`.
 
 ## Using "Simple Thermostat"
 
-There is a custom card that looks great and works really well with this climate component. https://github.com/nervetattoo/simple-thermostat
-This is the lovelace code I use to display my thermostat.
+The [Simple Thermostat](https://github.com/nervetattoo/simple-thermostat)
+card works well with the climate entity. This example has a button for each
+combination of zones:
 
 ![image](https://user-images.githubusercontent.com/34525505/123367525-6c73dd80-d5bd-11eb-8efb-229a32e3e9aa.png)
 
@@ -83,6 +108,26 @@ control:
     1,2:
       name: Everywhere
 ```
+
+## Troubleshooting
+
+### Setup finds no unit
+
+The unit connects back to Home Assistant, so Home Assistant must be able to
+**send UDP broadcasts to port 10001** (to find the unit) and **receive TCP
+connections on port 10003** (the unit's connection). Firewalls and VLANs
+between the two must allow this, and in Docker Home Assistant needs host
+networking. Also check that no other app is connected to the unit.
+
+### Debug logging
+
+```yaml
+logger:
+  default: warn
+  logs:
+    custom_components.bonaire_myclimate: debug
+```
+
 <a href="https://www.buymeacoffee.com/bremor" target="_blank"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height=40px width=144px></a>
 
 [hacs]: https://hacs.xyz

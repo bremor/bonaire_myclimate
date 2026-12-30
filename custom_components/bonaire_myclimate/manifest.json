@@ -1,15 +1,15 @@
 {
   "domain": "bonaire_myclimate",
   "name": "Bonaire MyClimate",
+  "categories": ["climate"],
+  "codeowners": ["@bremor", "@boc-the-git", "@MoFtZ"],
   "config_flow": true,
+  "dependencies": ["network"],
   "documentation": "https://github.com/bremor/bonaire_myclimate",
+  "integration_type": "device",
+  "iot_class": "local_push",
   "issue_tracker": "https://github.com/bremor/bonaire_myclimate/issues",
   "requirements": [],
-  "ssdp": [],
-  "zeroconf": [],
-  "homekit": {},
-  "dependencies": [],
-  "codeowners": ["@bremor", "@boc-the-git"],
-  "iot_class": "local_push",
+  "single_config_entry": true,
   "version": "1.4.0"
 }
