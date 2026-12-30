@@ -3,6 +3,7 @@
 import unittest
 
 from myclimate import messages
+from myclimate.errors import InvalidCommandError, InvalidCommandReason
 from myclimate.messages import DiscoveryReply, MessageType
 
 from tests.fixtures import load_fixture
@@ -25,6 +26,7 @@ CLASSIFICATIONS = {
     "zoneinfo_evap_fan.xml": MessageType.ZONE_INFO,
     "zoneinfo_evap_boost.xml": MessageType.ZONE_INFO,
     "push_cool.xml": MessageType.ZONE_INFO,
+    "ack_ok.xml": MessageType.COMMAND_RESULT,
 }
 
 
@@ -35,6 +37,15 @@ class TestClassify(unittest.TestCase):
                 root = messages.decode(load_fixture(name))
                 self.assertIsNotNone(root)
                 self.assertEqual(messages.classify(root), expected)
+
+    def test_command_ok(self):
+        ok = messages.decode(load_fixture("ack_ok.xml"))
+        failed = messages.decode(
+            b"<myclimate><response>postzoneinfo</response>"
+            b"<result>error</result></myclimate>"
+        )
+        self.assertTrue(messages.command_ok(ok))
+        self.assertFalse(messages.command_ok(failed))
 
     def test_unknown(self):
         root = messages.decode(b"<myclimate><response>other</response></myclimate>")
@@ -74,6 +85,23 @@ class TestBuild(unittest.TestCase):
             b"<myclimate><get>discovery</get><ip>192.0.2.30</ip>"
             b"<platform>android</platform><version>1.0.0</version></myclimate>",
         )
+
+    def test_post_order(self):
+        self.assertEqual(
+            messages.build_post({"setPoint": "21", "zoneList": "1,2"}),
+            b"<myclimate><post>postzoneinfo</post><setPoint>21</setPoint>"
+            b"<zoneList>1,2</zoneList></myclimate>",
+        )
+
+    def test_post_escapes_values(self):
+        self.assertIn(b"&lt;&amp;&gt;", messages.build_post({"x": "<&>"}))
+
+    def test_post_rejects_invalid_key(self):
+        for key in ("fan speed", "a<b", "", "1a", "x/y"):
+            with self.subTest(key=key):
+                with self.assertRaises(InvalidCommandError) as ctx:
+                    messages.build_post({key: "1"})
+                self.assertEqual(ctx.exception.reason, InvalidCommandReason.INVALID_KEY)
 
 
 if __name__ == "__main__":

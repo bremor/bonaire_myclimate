@@ -2,15 +2,17 @@
 
 The unit is found by UDP discovery and connects back to our TCP server. A
 session is the discovery reply, the installation and the zone info
-handshake on that connection; it is live until it is lost.
+handshake on that connection; it is live until it is lost. Requests on the
+live session go through its `channel`.
 
 The unit stops serving a session that has had no request for about 4
 minutes: it goes silent and resets the connection at the next request, but
 never closes it itself. So the session asks for zone info once it has
 been without a request for `keepalive_interval`, and a request that gets
-no reply, when asked three times, ends the session as lost, as a closed or
-reset connection does. Reconnecting starts at once after a session that
-lasted, otherwise after the reconnect interval.
+no reply in time (a zone info request: when asked three times) ends the
+session as lost, as a closed or reset connection does. Reconnecting starts
+at once after a session that lasted, otherwise after the reconnect
+interval.
 """
 
 import asyncio
@@ -40,9 +42,10 @@ TargetsLookup = Callable[[], Awaitable[list[DiscoveryTarget]]]
 class Session:
     """Own the TCP server and keep a live session with the unit.
 
-    Reports through callbacks: `on_zone_info(zone_info)` for every zone info
-    on the session's connection (handshake, replies and pushes), and
-    `on_change()` when a property below changes.
+    Requests go through `channel`, open while a session is live. Reports
+    through callbacks: `on_zone_info(zone_info)` for every zone info on the
+    session's connection (handshake, replies and pushes), and `on_change()`
+    when a property below changes.
 
     `connected` is True while a session is live. `reconnect_failures`
     counts consecutive failed attempts to establish a session, and
@@ -109,6 +112,11 @@ class Session:
         if self._server is not None:
             return self._server.port
         return self._local_port
+
+    @property
+    def channel(self) -> Channel:
+        """Requests and replies on the live session."""
+        return self._channel
 
     @property
     def server(self) -> DeviceServer | None:
@@ -207,6 +215,8 @@ class Session:
             self._channel.zone_info_received(
                 generation, zone_info, reply=root.findtext("response") == "getzoneinfo"
             )
+        elif kind is MessageType.COMMAND_RESULT:
+            self._channel.ack_received(generation, root)
         waiter = self._waiter
         if waiter is not None and waiter[0] is kind and not waiter[1].done():
             waiter[1].set_result(root)
@@ -351,7 +361,11 @@ class Session:
         _LOGGER.log(level, message, *args, exc_info=exc_info)
 
     async def _serve(self, generation: int) -> None:
-        """Keep session `generation` alive until it is lost."""
+        """Keep session `generation` alive until it is lost.
+
+        Each request on the channel restarts the wait; the keep-alive takes
+        its turn on the channel like any request, never alongside another.
+        """
         channel = self._channel
         lost = self._lost
         interval = self._timings.keepalive_interval
@@ -362,11 +376,10 @@ class Session:
                     async with asyncio.timeout(wait):
                         await lost.wait()
                 continue
-            _LOGGER.debug("Keeping the MyClimate session alive")
             # No reply, even when asked again, ends the session: the loop
             # then sees it lost.
             with contextlib.suppress(ConnectionLost):
-                await channel.get_zone_info()
+                await channel.keep_alive()
 
     async def _establish(self) -> int | None:
         """Discover the unit and complete the handshake; None if that fails."""

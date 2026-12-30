@@ -9,6 +9,7 @@ import unittest
 from dataclasses import replace
 from typing import Any, ClassVar
 
+from myclimate.channel import ConnectionLost
 from myclimate.const import IPV4_PATTERN
 from myclimate.discovery import DiscoveryTarget
 from myclimate.models import ApplianceType
@@ -503,6 +504,27 @@ class TestPeerRule(SessionTestCase):
         self.assertTrue(session.connected)
 
 
+class TestPosts(SessionTestCase):
+    unit_options: ClassVar[dict[str, Any]] = {"push_cycle": None}
+
+    async def test_post_is_acknowledged(self):
+        session = await self.start_session()
+        await until(lambda: self.live)
+        ack = await session.channel.post({"setPoint": "24"})
+        self.assertEqual(ack.findtext("result"), "ok")
+        self.assertEqual(self.unit.posts, [{"setPoint": "24"}])
+        self.assertEqual((await session.channel.get_zone_info()).set_point, 24)
+
+    async def test_post_without_ack_ends_the_session(self):
+        self.unit.answer_posts = False
+        session = await self.start_session()
+        await until(lambda: self.live)
+        with self.assertRaisesRegex(ConnectionLost, "no acknowledgement"):
+            await session.channel.post({"setPoint": "24"})
+        self.assertFalse(session.connected)
+        await until(lambda: len(self.live) == 2)
+
+
 class TestKeepAlive(SessionTestCase):
     unit_options: ClassVar[dict[str, Any]] = {"push_cycle": None}
 
@@ -515,6 +537,14 @@ class TestKeepAlive(SessionTestCase):
         self.assertGreaterEqual(asyncio.get_running_loop().time() - started, 0.25)
         await asyncio.sleep(0.2)
         self.assertLessEqual(self.zone_info_requests(), 8)
+
+    async def test_not_sent_while_requests_flow(self):
+        session = await self.start_session(replace(FAST, keepalive_interval=0.15))
+        await until(lambda: self.live)
+        for _ in range(8):
+            await session.channel.get_zone_info()
+            await asyncio.sleep(0.05)
+        self.assertEqual(self.zone_info_requests(), 1 + 8)
 
     async def test_keeps_the_session_past_the_idle_limit(self):
         self.unit.idle_limit = 20.0  # 0.2 s
