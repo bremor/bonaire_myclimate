@@ -26,6 +26,8 @@ from homeassistant.const import (
     ATTR_TEMPERATURE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    STATE_OFF,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfTemperature,
@@ -879,6 +881,35 @@ async def test_type_switch_shows_no_old_values_until_confirmed(
     state = climate(hass)
     assert state.attributes[ATTR_FAN_MODES] == EVAP_SPEEDS
     assert "without a mode" not in caplog.text
+
+
+async def test_type_switch_keeps_the_zones_shown_until_confirmed(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    zone_1 = "switch.bonaire_myclimate_zone_1"
+    zone_2 = "switch.bonaire_myclimate_zone_2"
+    # Heat in zone 1 only; the zone selection is shared, so cool has it too.
+    await external(hass, unit, zoneList="1")
+    unit.ack_script = [(50.0, "ok")]  # 0.5 s before the ack
+
+    request = asyncio.create_task(
+        call(hass, SERVICE_SET_HVAC_MODE, hvac_mode=HVACMode.COOL)
+    )
+    await until(lambda: climate(hass).state == HVACMode.COOL)
+
+    # Cool's set point is not known yet; the zones stay as reported.
+    assert not request.done()
+    assert climate(hass).attributes.get(ATTR_TEMPERATURE) is None
+    assert hass.states.get(zone_1).state == STATE_ON
+    assert hass.states.get(zone_2).state == STATE_OFF
+
+    await request
+    await hass.async_block_till_done()
+    assert climate(hass).attributes[ATTR_TEMPERATURE] == 24
+    assert hass.states.get(zone_1).state == STATE_ON
+    assert hass.states.get(zone_2).state == STATE_OFF
 
 
 async def test_report_without_a_mode_logged_once(

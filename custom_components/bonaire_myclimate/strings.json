@@ -33,6 +33,13 @@
       "reconfigure_successful": "The way Home Assistant finds the unit was changed."
     }
   },
+  "entity": {
+    "switch": {
+      "zone": {
+        "name": "{zone_name} zone"
+      }
+    }
+  },
   "issues": {
     "port_in_use": {
       "title": "Bonaire MyClimate cannot use TCP port {port}",

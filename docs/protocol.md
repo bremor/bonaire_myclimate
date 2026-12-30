@@ -70,7 +70,9 @@ An appliance is present only if its `zoneList` is not empty: the unit above
 has no evap. A system without zones lists the single zone `Common`
 (issues #14, #30). `Common` is the system as a whole, not a zone, and
 cannot be turned off. It may also be listed beside numbered zones
-(`Common,1,2`).
+(`Common,1,2`). The integration makes no switch for it and keeps it in a
+posted `zoneList` whenever the unit reports it, so the zone info after a
+command matches what was sent.
 
 ### Zone info
 
@@ -120,7 +122,7 @@ messages carry no request id.
 | `mode` | see below |
 | `setPoint` | °C, or an evap level; absent in modes without one |
 | `fanSpeed` | `1`–`8`; absent in modes without one |
-| `roomTemp` | °C, once per zone, all equal with one wall controller; also `Common` where the system has it |
+| `roomTemp` | °C, once per zone, all equal with one wall controller; also `Common` where the system has it, which is the room's reading |
 
 | Type | Mode | `setPoint` | `fanSpeed` |
 | --- | --- | --- | --- |

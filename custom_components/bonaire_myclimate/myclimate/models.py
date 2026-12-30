@@ -10,7 +10,9 @@ from enum import StrEnum
 # by all types, so it is not one of them.
 PER_TYPE_FIELDS = ("mode", "setPoint")
 
-# The system as a whole, listed as a zone: always on.
+# The system as a whole, not a zone the user switches; its roomTemp is the
+# room's. The unit lists it alone where there are no zones, and may list it
+# beside numbered zones.
 COMMON_ZONE = "Common"
 
 
@@ -71,6 +73,25 @@ class Installation:
     def has(self, appliance: ApplianceType) -> bool:
         return bool(self.zones.get(appliance))
 
+    def zones_for(self, appliance: ApplianceType) -> tuple[str, ...]:
+        """The zones the user can switch: never Common itself.
+
+        None when there is only one zone, unless Common is beside it: Common
+        is always on, so that zone can still be turned off.
+        """
+        listed = self.zones.get(appliance, ())
+        zones = tuple(z for z in listed if z != COMMON_ZONE)
+        return zones if len(zones) > 1 or COMMON_ZONE in listed else ()
+
+    def offered_zones(self, zone: "ZoneInfo | None") -> tuple[str, ...]:
+        """The zones the user can switch now, for the type the unit is in."""
+        if zone is None or not isinstance(zone.type, ApplianceType):
+            return ()
+        return self.zones_for(zone.type)
+
+    def zone_name(self, zone_id: str) -> str:
+        return self.zone_names.get(zone_id) or zone_id
+
 
 @dataclass(frozen=True)
 class ZoneInfo:
@@ -91,7 +112,7 @@ class ZoneInfo:
         raw = {item.tag: item.text for item in root if item.text is not None}
 
         # The unit repeats roomTemp once per zone, even with a single sensor.
-        # The last reading is the one shown.
+        # Common's reading is the one shown; without one, the last reading.
         room_temps: dict[str, int] = {}
         room_temp: int | None = None
         for index, element in enumerate(root.findall("roomTemp"), start=1):
@@ -99,6 +120,7 @@ class ZoneInfo:
             if value is not None:
                 room_temps[element.get("id") or str(index)] = value
                 room_temp = value
+        room_temp = room_temps.get(COMMON_ZONE, room_temp)
         return cls._parse(raw, room_temps, room_temp)
 
     @classmethod

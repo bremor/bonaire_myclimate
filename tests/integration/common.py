@@ -116,8 +116,8 @@ async def until(predicate: Callable[[], bool], seconds: float = 5.0) -> None:
 async def set_up(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Set up `entry`, then wait for its first session and its entities.
 
-    Setup does not wait for the unit: the climate entity is added once the
-    unit has answered.
+    Setup does not wait for the unit: the climate entity and the zone
+    switches are added once the unit has answered.
     """
     assert await hass.config_entries.async_setup(entry.entry_id)
     await until(lambda: entry.runtime_data.client.state.connected)

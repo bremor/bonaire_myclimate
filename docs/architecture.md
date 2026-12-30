@@ -62,11 +62,11 @@ coordinator's `Thresholds`; tests scale both down.
 Setup never waits for the unit or retries. It adds the platforms before
 starting the client, so the connectivity sensor starts off and the
 logbook, which skips an entity's first state, shows it turning on. The
-climate entity is added when the unit first reports its installation, never
-before: Home Assistant saves an entity's HVAC modes and shows them while
-the entity is not loaded, so one added early would save only off, and
-HomeKit Bridge, which reads the list once at its start, would offer
-nothing else. A taken port 10003 is retried every 30 s
+climate entity and the zone switches are added when the unit first reports
+its installation, never before: Home Assistant saves an entity's HVAC
+modes and shows them while the entity is not loaded, so one added early
+would save only off, and HomeKit Bridge, which reads the list once at its
+start, would offer nothing else. A taken port 10003 is retried every 30 s
 with a Repairs issue; the coordinator starts and stops the client and owns
 that retry, so stopping ends it before the issue is cleared. The
 coordinator also sets the device's firmware version and serial.
@@ -139,7 +139,8 @@ cannot unload it then.
   `ZoneInfo.with_fields` shows them over the reported zone info. During a
   type switch it shows no mode or set point the switch does not set, as
   the new type's own are unknown until the unit reports them, and keeps
-  the zones as reported, which hold for every type. Turning on shows no
-  target temperature until the unit reports it, unless one was sent: the
-  set point reported while off is a placeholder.
+  the zones as reported, which hold for every type, so a zone switch acts
+  on what is shown. Turning on shows no target temperature until the unit
+  reports it, unless one was sent: the set point reported while off is a
+  placeholder.
 - **The protocol package imports nothing from Home Assistant.**

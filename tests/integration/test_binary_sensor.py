@@ -172,6 +172,7 @@ async def test_other_entities_wait_for_the_unit(
         # as only off, for whatever reads them before the unit reports.
         assert hass.states.get(CLIMATE_ID) is None
         assert er.async_get(hass).async_get(CLIMATE_ID) is None
+        assert hass.states.async_entity_ids("switch") == []
 
     await until(lambda: hass.states.get(CLIMATE_ID) is not None)
     await until(lambda: connectivity(hass).state == STATE_ON)
@@ -181,3 +182,4 @@ async def test_other_entities_wait_for_the_unit(
     assert saved is not None
     assert saved.capabilities is not None
     assert saved.capabilities["hvac_modes"] == modes
+    assert len(hass.states.async_entity_ids("switch")) == 2
