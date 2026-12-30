@@ -29,7 +29,7 @@ _EMPTY: Mapping[str, str] = MappingProxyType({})
 
 class _Kind(enum.Enum):
     POST = "post"  # merged, verified, shown in the overlay
-    RAW = "raw"  # sent as given, acknowledged only
+    RAW = "raw"  # sent as given, acknowledged only; a refresh follows it
     REFRESH = "refresh"  # a zone info request
 
 
@@ -143,6 +143,11 @@ class CommandQueue:
       command the unit never answers would otherwise end session after
       session, and short sessions count as failed reconnects. A send that
       finds the connection gone uses none.
+    - An acknowledged raw command is done. A refresh runs right after it,
+      before anything waiting: the next command is planned from what the
+      raw one did, and its effect shows without waiting for the next
+      keep-alive. Nobody waits for that refresh, and its failure is not
+      the command's.
     - `stop()` fails every command at once with STOPPED: callers do not
       wait out their deadlines once the client stops.
     - `pending` overlays the requested fields until the command finishes,
@@ -230,7 +235,10 @@ class CommandQueue:
         await self._enqueue(_Kind.POST, dict(fields))
 
     async def post_raw(self, fields: Mapping[str, str]) -> None:
-        """Send fields as given: never merged or verified, acknowledged only."""
+        """Send fields as given: never merged or verified, acknowledged only.
+
+        A refresh follows it, which the caller does not wait for.
+        """
         messages.build_post(fields)
         await self._enqueue(_Kind.RAW, dict(fields))
 
@@ -264,6 +272,20 @@ class CommandQueue:
                 f"Not confirmed within {self._timings.command_deadline}s",
             )
         item.future.result()
+
+    def _refresh_next(self) -> None:
+        """Put a refresh first in the queue: one already waiting, else one
+        nobody waits for."""
+        item = self._mergeable(_Kind.REFRESH, {})
+        if item is not None:
+            self._waiting.remove(item)
+        else:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + self._timings.command_deadline
+            item = _Item(_Kind.REFRESH, {}, deadline, loop.create_future())
+            item.future.add_done_callback(_retrieve)
+        self._waiting.appendleft(item)
+        self._wakeup.set()
 
     def _mergeable(self, kind: _Kind, fields: Mapping[str, str]) -> _Item | None:
         if kind is _Kind.POST:
@@ -348,6 +370,7 @@ class CommandQueue:
                     await self._run_post(item)
                 elif item.kind is _Kind.RAW:
                     await self._attempts(item.fields)
+                    self._refresh_next()
                 else:
                     await self._attempts(None)
         except TimeoutError:

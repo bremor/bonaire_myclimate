@@ -735,6 +735,46 @@ class TestVerification(MemoryTestCase):
         await queue.post_raw({"zoneList": "1,2"})
         self.assertEqual(self.unit.state["zoneList"], "1")
 
+    async def test_raw_command_is_followed_by_a_refresh(self):
+        queue = self.start()
+        await queue.post_raw({"setPoint": "24"})
+        # Done at the ack; the state follows without a keep-alive or push.
+        await until(lambda: self.link.zone_info.set_point == 24)
+
+    async def test_command_after_a_raw_one_sees_its_effect(self):
+        # Also with a refresh already waiting, behind the command.
+        for refresh in (False, True):
+            with self.subTest(refresh=refresh):
+                self.unit.state["setPoint"] = "23"
+                self.unit.posts.clear()
+                queue = self.start()
+                self.link.gate = asyncio.Event()
+                raw = asyncio.ensure_future(queue.post_raw({"setPoint": "25"}))
+                await until(lambda: self.unit.posts)
+                waiting = [asyncio.ensure_future(queue.post({"setPoint": "23"}))]
+                if refresh:
+                    waiting.append(asyncio.ensure_future(queue.refresh()))
+                await asyncio.sleep(0)
+                self.link.gate.set()
+                await asyncio.gather(raw, *waiting)
+                # 23 was the state before the raw command, not after it.
+                self.assertEqual(
+                    self.unit.posts, [{"setPoint": "25"}, {"setPoint": "23"}]
+                )
+                await queue.stop()
+
+    async def test_raw_command_done_when_the_refresh_cannot_run(self):
+        # The ack came and the session ended: the command is done and is
+        # not sent again; the refresh waits for the next session.
+        queue = self.start()
+        before = self.link.zone_info.set_point
+        self.link.after_post = lambda fields: self.link.lose()
+        await queue.post_raw({"setPoint": "24"})
+        self.assertEqual(self.link.zone_info.set_point, before)
+        self.link.connect()
+        await queue.refresh()
+        self.assertEqual(self.unit.posts, [{"setPoint": "24"}])
+
 
 class TestDeadlines(MemoryTestCase):
     async def test_deadline_counts_from_request(self):
