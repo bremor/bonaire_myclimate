@@ -6,8 +6,10 @@ from enum import StrEnum
 class CommandFailure(StrEnum):
     """Why a command did not take effect."""
 
+    TIMEOUT = "timeout"
     REJECTED = "rejected"
     NOT_APPLIED = "not_applied"
+    STOPPED = "stopped"
 
 
 class InvalidCommandReason(StrEnum):
