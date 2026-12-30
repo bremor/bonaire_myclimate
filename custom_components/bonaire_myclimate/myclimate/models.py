@@ -9,6 +9,9 @@ from enum import StrEnum
 # by all types, so it is not one of them.
 PER_TYPE_FIELDS = ("mode", "setPoint")
 
+# The system as a whole, listed as a zone: always on.
+COMMON_ZONE = "Common"
+
 
 class ApplianceType(StrEnum):
     """The kinds of appliance a unit can drive."""

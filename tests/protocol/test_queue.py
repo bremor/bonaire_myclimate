@@ -523,6 +523,149 @@ class TestOffNeverMerges(MemoryTestCase):
         )
 
 
+class TestZoneBridge(MemoryTestCase):
+    zone_info_fixture = "zoneinfo_cool.xml"  # cool, zone 1
+
+    async def test_overlay_keeps_target_zones_while_bridging(self):
+        queue = self.start()
+        overlays = []
+        self.link.after_post = lambda fields: overlays.append(dict(queue.pending))
+        await queue.post({"zoneList": "2"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}, {"zoneList": "2"}])
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+        # Also while the second step is sent, after the union was reported.
+        self.assertEqual(overlays, [{"zoneList": "2"}, {"zoneList": "2"}])
+        self.assertEqual(self.pending[-1], {})
+
+    async def test_overlapping_zone_change_sent_directly(self):
+        queue = self.start()
+        await queue.post({"zoneList": "1,2"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}])
+
+    async def test_raw_zone_change_sent_as_given(self):
+        queue = self.start()
+        await queue.post_raw({"zoneList": "2"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "2"}])
+        self.assertTrue(self.unit.fan_off_bug_triggered)
+
+    async def test_swap_down_sent_directly(self):
+        self.unit.state["zoneList"] = "2"
+        queue = self.start()
+        await queue.post({"zoneList": "1"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1"}])
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+    async def test_interleaved_zones_sent_directly(self):
+        # 1 off, 2 on, 3 off: zone 3 is still on when zone 1 goes off.
+        self.unit.state["zoneList"] = "1,3"
+        queue = self.start()
+        await queue.post({"zoneList": "2"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "2"}])
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+    async def test_every_zone_up_goes_through_union(self):
+        self.unit.state["zoneList"] = "1"
+        queue = self.start()
+        await queue.post({"zoneList": "2,3"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2,3"}, {"zoneList": "2,3"}])
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+    async def test_zones_that_are_not_numbers_are_bridged(self):
+        self.unit.state["zoneList"] = "A"
+        queue = self.start()
+        await queue.post({"zoneList": "1"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,A"}, {"zoneList": "1"}])
+
+    async def test_swap_beside_common_goes_through_union(self):
+        # Common stays on in both, so only the numbered zones swap entirely.
+        self.unit.state["zoneList"] = "Common,1"
+        queue = self.start()
+        await queue.post({"zoneList": "2,Common"})
+        self.assertEqual(
+            self.unit.posts, [{"zoneList": "1,2,Common"}, {"zoneList": "2,Common"}]
+        )
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+    async def test_swap_down_beside_common_sent_directly(self):
+        self.unit.state["zoneList"] = "Common,2"
+        queue = self.start()
+        await queue.post({"zoneList": "1,Common"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,Common"}])
+
+    async def test_bridged_with_a_type_switch(self):
+        queue = self.start()
+        switch = {"system": "on", "type": "heat", "zoneList": "2"}
+        await queue.post(switch)
+        self.assertEqual(
+            self.unit.posts, [{**switch, "zoneList": "1,2"}, {"zoneList": "2"}]
+        )
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+        self.assertEqual(self.unit.state["type"], "heat")
+
+    async def test_zones_changed_elsewhere_on_the_way_stand(self):
+        queue = self.start()
+
+        def wall_change(fields):
+            self.link.after_post = None
+            self.unit.state["zoneList"] = "3"
+
+        self.link.after_post = wall_change
+        await queue.post({"zoneList": "2"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}])
+        self.assertEqual(self.unit.state["zoneList"], "3")
+        self.assertEqual(self.pending[-1], {})
+
+    async def test_zones_changed_while_reconnecting_stand(self):
+        queue = self.start()
+        self.link.acks = ["hang"]
+        sent = asyncio.ensure_future(queue.post({"zoneList": "2"}))
+        await until(lambda: self.unit.posts)
+        self.link.lose()
+        self.unit.state["zoneList"] = "3"  # set at the wall meanwhile
+        self.link.connect()
+        # The new session's zone info shows the wall's zones at once.
+        self.assertEqual(dict(queue.pending), {})
+        await sent
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}])
+        self.assertEqual(self.unit.state["zoneList"], "3")
+
+    async def test_bridge_planned_again_after_reconnecting(self):
+        queue = self.start()
+        self.link.acks = ["ok", "hang"]
+        sent = asyncio.ensure_future(queue.post({"zoneList": "2"}))
+        await until(lambda: len(self.unit.posts) == 2)
+        self.link.lose()
+        self.unit.state["zoneList"] = "1"  # back to zone 1 meanwhile
+        self.link.connect()
+        await sent
+        self.assertEqual(
+            self.unit.posts,
+            [{"zoneList": "1,2"}, {"zoneList": "2"}] * 2,
+        )
+        self.assertEqual(self.unit.state["zoneList"], "2")
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+    async def test_first_step_failing_leaves_the_zones(self):
+        queue = self.start()
+        self.link.acks = ["error"]
+        with self.assertRaises(CommandError) as raised:
+            await queue.post({"zoneList": "2"})
+        self.assertEqual(raised.exception.reason, CommandFailure.REJECTED)
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}])
+        self.assertEqual(self.unit.state["zoneList"], "1")
+
+    async def test_second_step_failing_leaves_the_union(self):
+        # Both zones on: the fan keeps running, and the caller is told.
+        queue = self.start()
+        self.link.acks = ["ok", "error"]
+        with self.assertRaises(CommandError) as raised:
+            await queue.post({"zoneList": "2"})
+        self.assertEqual(raised.exception.reason, CommandFailure.REJECTED)
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}, {"zoneList": "2"}])
+        self.assertEqual(self.unit.state["zoneList"], "1,2")
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+
 class TestVerification(MemoryTestCase):
     zone_info_fixture = "zoneinfo_cool.xml"  # cool, set point 23
 
@@ -564,6 +707,20 @@ class TestVerification(MemoryTestCase):
         self.assertEqual(
             self.pending, [{"setPoint": "22", "mode": "fan"}, {"mode": "fan"}, {}]
         )
+
+    async def test_wall_change_while_reconnecting_is_not_undone(self):
+        queue = self.start()
+        self.link.acks = ["timeout"]
+        command = asyncio.ensure_future(queue.post({"setPoint": "22", "mode": "fan"}))
+        await until(lambda: self.unit.posts)
+        self.unit.state["setPoint"] = "20"
+        self.link.connect()
+        await command
+        # The wall's set point stands; the mode is still wanted.
+        self.assertEqual(
+            self.unit.posts, [{"setPoint": "22", "mode": "fan"}, {"mode": "fan"}]
+        )
+        self.assertEqual(self.unit.state["setPoint"], "20")
 
     async def test_rejected_command(self):
         queue = self.start()
@@ -794,6 +951,13 @@ class TestWithSession(SessionQueueTestCase):
 
 class TestWithSessionCool(SessionQueueTestCase):
     zone_info_fixture = "zoneinfo_cool.xml"  # cool, zone 1, set point 23
+
+    async def test_disjoint_zone_change_goes_through_union(self):
+        rig = await self.start()
+        await rig.queue.post({"zoneList": "2"})
+        self.assertEqual(self.unit.posts, [{"zoneList": "1,2"}, {"zoneList": "2"}])
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+        self.assertEqual(rig.zone_info.zone_list, ("2",))
 
     async def test_zone_change_while_off_not_applied(self):
         self.unit.state["system"] = "off"

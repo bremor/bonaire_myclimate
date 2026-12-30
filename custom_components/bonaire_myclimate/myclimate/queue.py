@@ -18,7 +18,7 @@ from types import MappingProxyType
 from . import commands, messages
 from .channel import Channel, ConnectionLost
 from .errors import CommandError, CommandFailure, CommandNotAppliedError
-from .models import PER_TYPE_FIELDS, ZoneInfo
+from .models import COMMON_ZONE, PER_TYPE_FIELDS, ZoneInfo
 from .tasks import TaskFactory
 from .timings import Timings
 
@@ -31,6 +31,13 @@ class _Kind(enum.Enum):
     POST = "post"  # merged, verified, shown in the overlay
     RAW = "raw"  # sent as given, acknowledged only
     REFRESH = "refresh"  # a zone info request
+
+
+@dataclass
+class _Tries:
+    """Tries of one command that went out and got no answer."""
+
+    used: int = 0
 
 
 @dataclass(eq=False)
@@ -47,6 +54,8 @@ class _Item:
     # others, which the overlay no longer shows.
     baseline: ZoneInfo | None = None
     overridden: set[str] = field(default_factory=set)
+    # Values sent on the way to the requested ones (the zone bridge).
+    intermediate: dict[str, str] = field(default_factory=dict)
 
 
 def _turns_off(fields: Mapping[str, str]) -> bool:
@@ -67,6 +76,20 @@ def _old_type_fields(
 ) -> list[str]:
     """Per-type fields in `earlier` that `fields`, a switch, does not set."""
     return [name for name in PER_TYPE_FIELDS if name in earlier and name not in fields]
+
+
+def _cuts_out(leaving: set[str], entering: set[str]) -> bool:
+    """Whether a direct change between these zones turns the fan off.
+
+    The unit appears to change zones in number order, so no zone is on for
+    a moment when every zone turned off comes before every zone turned on
+    (1 to 2, not 2 to 1). Zone ids that are not numbers are bridged, to be
+    safe.
+    """
+    try:
+        return max(map(int, leaving)) < min(map(int, entering))
+    except ValueError:
+        return True
 
 
 def _retrieve(future: "asyncio.Future[None]") -> None:
@@ -99,16 +122,24 @@ class CommandQueue:
       they go first, and the switch then restores the new type's own.
     - A post whose fields all match the latest zone info is not sent: it
       would cost a confirmation and change nothing.
+    - A zone change to a set sharing no zone with the current one goes
+      through the union first when it is from lower-numbered zones to
+      higher ones, the swap on which the firmware turns the fan off. If
+      someone else changes the zones on the way, theirs stand. Each try is
+      planned from the latest zone info, so a try on a new session sees
+      what changed while the last one was lost.
     - After the ack and the zone info that follows it, a field still at its
       value from before the command was not applied
       (`CommandNotAppliedError`, no retry); a third value means someone else
-      changed it, which counts as done: an ack alone is no proof.
+      changed it, which counts as done: an ack alone is no proof. Nor is a
+      field at a third value sent again on a new session: theirs is newer.
     - Each caller's deadline counts from its own request: queueing behind
       others never makes a caller wait longer than it asked.
     - A session that ends before the answer, including one ended because
       this command got no answer in time (the unit goes silent on a session
       it no longer serves), sends the command again on the next session.
-      A try that went out uses one of `Timings.command_attempts`: a
+      A try that went out uses one of the command's
+      `Timings.command_attempts`, whichever step it was: a
       command the unit never answers would otherwise end session after
       session, and short sessions count as failed reconnects. A send that
       finds the connection gone uses none.
@@ -172,8 +203,8 @@ class CommandQueue:
     def zone_info_changed(self) -> None:
         """A zone info was published: drop fields changed by someone else.
 
-        A field of the command in flight at a third value (neither requested
-        nor from before) leaves the overlay.
+        A field of the command in flight at a third value (not requested,
+        not from before, not a step on the way) leaves the overlay.
         """
         item = self._current
         zone_info = self._zone_info()
@@ -186,7 +217,7 @@ class CommandQueue:
             return
         for name, wanted in item.fields.items():
             reported = zone_info.field(name)
-            ours = (wanted, item.baseline.field(name))
+            ours = (wanted, item.baseline.field(name), item.intermediate.get(name))
             if not any(commands.same_field(name, reported, value) for value in ours):
                 item.overridden.add(name)
         self._update_pending()
@@ -316,9 +347,9 @@ class CommandQueue:
                 if item.kind is _Kind.POST:
                     await self._run_post(item)
                 elif item.kind is _Kind.RAW:
-                    await self._attempts(item.fields, verify=False)
+                    await self._attempts(item.fields)
                 else:
-                    await self._attempts(None, verify=False)
+                    await self._attempts(None)
         except TimeoutError:
             raise CommandError(
                 CommandFailure.TIMEOUT,
@@ -336,45 +367,93 @@ class CommandQueue:
             _LOGGER.debug("Command changes nothing, not sent: %s", item.fields)
             return
         item.baseline = current
-        await self._attempts(dict(item.fields), verify=True)
 
-    async def _attempts(self, fields: dict[str, str] | None, *, verify: bool) -> None:
-        """Send `fields` (or ask for zone info if None) until confirmed.
-
-        Each try that loses its session waits for the next one.
-        """
-        attempts = 0
-        while True:
+        remaining = dict(item.fields)
+        tries = _Tries()
+        while remaining:
             await self._channel.wait_live()
-            baseline = self._zone_info()
-            acked = False
-            reported: ZoneInfo | None = None
-            try:
-                if fields is not None:
-                    await self._channel.post(fields)
-                    acked = True
-                if fields is None or verify:
-                    reported = await self._channel.get_zone_info()
-            except ConnectionLost as error:
-                # The channel is closed by now, so the next try waits for
-                # the next session rather than spinning.
-                if error.sent or acked:
-                    attempts += 1
-                    _LOGGER.debug("Attempt %s not confirmed: %s", attempts, error)
-                    if attempts >= self._timings.command_attempts:
-                        raise CommandError(
-                            CommandFailure.TIMEOUT,
-                            f"Not confirmed after {attempts} attempts: {error}",
-                        ) from None
-                else:
-                    # Nothing went out, so no attempt is used.
-                    _LOGGER.debug("Not sent (%s); waiting for the next session", error)
-                continue
-            if verify and fields is not None and reported is not None:
-                # A live session has reported zone info since its handshake.
-                assert baseline is not None
-                self._confirm(fields, baseline, reported)
-            return
+            step = self._next_step(item, remaining)
+            if step is None:
+                return
+            if await self._try(step, tries, verify=True):
+                remaining = {
+                    name: value
+                    for name, value in remaining.items()
+                    if not commands.same_field(name, step.get(name), value)
+                }
+
+    def _next_step(
+        self, item: _Item, remaining: dict[str, str]
+    ) -> dict[str, str] | None:
+        """What to send now, from the latest zone info; None if nothing."""
+        # Changed elsewhere on the way: theirs stand.
+        remaining = {k: v for k, v in remaining.items() if k not in item.overridden}
+        current = self._zone_info()
+        if current is not None and all(
+            commands.same_field(name, current.field(name), value)
+            for name, value in remaining.items()
+        ):
+            return None
+        target = remaining.get("zoneList")
+        if current is not None and target is not None:
+            wanted = {zone for zone in target.split(",") if zone}
+            now = set(current.zone_list)
+            # Common is always on, in both, so it is no reason to skip the
+            # bridge: the zones that swap are the others.
+            entering, leaving = wanted - {COMMON_ZONE}, now - {COMMON_ZONE}
+            if (
+                entering
+                and leaving
+                and entering.isdisjoint(leaving)
+                and _cuts_out(leaving, entering)
+            ):
+                union = commands.join_zones(wanted | now)
+                item.intermediate["zoneList"] = union
+                return {**remaining, "zoneList": union}
+        return remaining
+
+    async def _attempts(self, fields: dict[str, str] | None) -> None:
+        """Send `fields` (or ask for zone info if None) until answered."""
+        tries = _Tries()
+        while not await self._try(fields, tries, verify=False):
+            pass
+
+    async def _try(
+        self, fields: dict[str, str] | None, tries: _Tries, *, verify: bool
+    ) -> bool:
+        """Send `fields` (or ask for zone info if None) once, confirming them
+        if `verify`; False if the session ended first, to try on the next.
+        """
+        await self._channel.wait_live()
+        baseline = self._zone_info()
+        acked = False
+        reported: ZoneInfo | None = None
+        try:
+            if fields is not None:
+                await self._channel.post(fields)
+                acked = True
+            if fields is None or verify:
+                reported = await self._channel.get_zone_info()
+        except ConnectionLost as error:
+            # The channel is closed by now, so the next try waits for the
+            # next session rather than spinning.
+            if error.sent or acked:
+                tries.used += 1
+                _LOGGER.debug("Attempt %s not confirmed: %s", tries.used, error)
+                if tries.used >= self._timings.command_attempts:
+                    raise CommandError(
+                        CommandFailure.TIMEOUT,
+                        f"Not confirmed after {tries.used} attempts: {error}",
+                    ) from None
+            else:
+                # Nothing went out, so no attempt is used.
+                _LOGGER.debug("Not sent (%s); waiting for the next session", error)
+            return False
+        if verify and fields is not None and reported is not None:
+            # A live session has reported zone info since its handshake.
+            assert baseline is not None
+            self._confirm(fields, baseline, reported)
+        return True
 
     def _confirm(
         self, fields: dict[str, str], baseline: ZoneInfo, reported: ZoneInfo
