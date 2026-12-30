@@ -9,6 +9,7 @@ from myclimate import messages
 from myclimate.channel import ConnectionLost
 from myclimate.errors import CommandError, CommandFailure
 from myclimate.models import ZoneInfo
+from myclimate.queue import CommandQueue
 from myclimate.timings import Timings
 
 from tests.sim.unit import SimulatedUnit
@@ -39,8 +40,9 @@ class FakeChannel:
     """A session's channel in memory, for tests of the queue's own logic.
 
     Requests are answered at once from a simulated unit's state (its
-    sockets are never started): no timers, no network. The real channel
-    and session are tested over loopback.
+    sockets are never started): no timers, no network. Each zone info is
+    published as a client would: `zone_info` is set, then the queue told.
+    The real channel and session are tested over loopback.
 
     - `acks`: what the next posts get, in order: "ok"; "error" (rejected);
       "timeout" (no ack in time, which ends the session); "hang" (no
@@ -54,6 +56,7 @@ class FakeChannel:
 
     def __init__(self, unit: SimulatedUnit) -> None:
         self.unit = unit
+        self.queue: CommandQueue | None = None
         self.zone_info: ZoneInfo | None = None
         self.acks: list[str] = []
         self.after_post: Callable[[dict[str, str]], None] | None = None
@@ -71,8 +74,14 @@ class FakeChannel:
         if self._hanging is not None and not self._hanging.done():
             self._hanging.set_exception(ConnectionLost(sent=True))
 
+    def push(self, data: bytes | None = None) -> None:
+        """A push of the unit's state, or of `data`."""
+        self.publish(data if data is not None else self.unit.zone_info_xml(push=True))
+
     def publish(self, data: bytes) -> None:
         self.zone_info = ZoneInfo.from_xml(ET.fromstring(data.decode()))
+        if self.queue is not None:
+            self.queue.zone_info_changed()
 
     # The channel
 

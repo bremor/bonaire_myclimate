@@ -30,6 +30,7 @@ class Rig:
     def __init__(self, unit: SimulatedUnit, timings: Timings, create_task) -> None:
         self.unit = unit
         self.zone_info: ZoneInfo | None = None
+        self.pending: list[dict[str, str]] = []
         self.session = Session(
             targets=self.targets,
             create_task=create_task,
@@ -43,6 +44,7 @@ class Rig:
             channel=self.session.channel,
             zone_info=lambda: self.zone_info,
             create_task=create_task,
+            on_pending=lambda pending: self.pending.append(dict(pending)),
             timings=timings,
         )
 
@@ -51,6 +53,7 @@ class Rig:
 
     def on_zone_info(self, zone_info):
         self.zone_info = zone_info
+        self.queue.zone_info_changed()
 
     async def start(self):
         await self.session.start()
@@ -99,6 +102,7 @@ class MemoryTestCase(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.unit = SimulatedUnit(zone_info=self.zone_info_fixture)
         self.link = FakeChannel(self.unit)
+        self.pending: list[dict[str, str]] = []
         self.tasks: list[asyncio.Task] = []
         self.queue: CommandQueue | None = None
 
@@ -118,8 +122,10 @@ class MemoryTestCase(unittest.IsolatedAsyncioTestCase):
             channel=self.link,
             zone_info=lambda: self.link.zone_info,
             create_task=self.create_task,
+            on_pending=lambda pending: self.pending.append(dict(pending)),
             timings=timings,
         )
+        self.link.queue = self.queue
         self.queue.start()
         if connect:
             self.link.connect()
@@ -187,6 +193,8 @@ class TestMergeWindow(MemoryTestCase):
         first = asyncio.ensure_future(queue.post({"setPoint": "24"}))
         await asyncio.sleep(0.05)
         self.assertEqual(self.unit.posts, [])
+        # Shown at once, while waiting.
+        self.assertEqual(queue.pending, {"setPoint": "24"})
         second = asyncio.ensure_future(queue.post({"mode": "econ"}))
         await asyncio.gather(first, second)
         self.assertEqual(self.unit.posts, [{"setPoint": "24", "mode": "econ"}])
@@ -262,6 +270,7 @@ class TestMergeWindow(MemoryTestCase):
         # Expired by the window's end: not sent.
         await asyncio.sleep(0.4)
         self.assertEqual(self.unit.posts, [])
+        self.assertEqual(queue.pending, {})
 
 
 class TestTypeSwitchMerging(MemoryTestCase):
@@ -297,6 +306,56 @@ class TestTypeSwitchMerging(MemoryTestCase):
         self.assertEqual(
             self.unit.posts, [{"system": "on", "type": "cool", "mode": "fan"}]
         )
+
+    async def test_overlay_drops_the_old_types_mode(self):
+        queue = self.start(LONG_WINDOW)
+        requests = [
+            asyncio.ensure_future(queue.post({"mode": "econ"})),
+            asyncio.ensure_future(queue.post({"system": "on", "type": "cool"})),
+        ]
+        await until(lambda: queue.pending.get("type") == "cool")
+        self.assertEqual(dict(queue.pending), {"system": "on", "type": "cool"})
+        await queue.stop()
+        await asyncio.gather(*requests, return_exceptions=True)
+
+    async def test_overlay_drops_the_old_set_point_and_keeps_the_zones(self):
+        # The zones stay as shown, so a zone change is built from the zones
+        # the user sees.
+        queue = self.start(LONG_WINDOW)
+        requests = [
+            asyncio.ensure_future(queue.post({"setPoint": "20", "zoneList": "1"})),
+            asyncio.ensure_future(queue.post({"system": "on", "type": "cool"})),
+        ]
+        await until(lambda: queue.pending.get("type") == "cool")
+        self.assertEqual(
+            dict(queue.pending), {"zoneList": "1", "system": "on", "type": "cool"}
+        )
+        await queue.stop()
+        await asyncio.gather(*requests, return_exceptions=True)
+
+    async def test_overlay_drops_the_old_set_point_for_a_switch_with_a_mode(self):
+        queue = self.start(LONG_WINDOW)
+        switch = {"system": "on", "type": "cool", "mode": "fan"}
+        requests = [
+            asyncio.ensure_future(queue.post({"setPoint": "20"})),
+            asyncio.ensure_future(queue.post(switch)),
+        ]
+        await until(lambda: queue.pending.get("type") == "cool")
+        self.assertEqual(dict(queue.pending), switch)
+        await queue.stop()
+        await asyncio.gather(*requests, return_exceptions=True)
+
+    async def test_overlay_keeps_a_set_point_sent_with_the_switch(self):
+        queue = self.start(LONG_WINDOW)
+        switch = {"system": "on", "type": "cool", "setPoint": "24"}
+        requests = [
+            asyncio.ensure_future(queue.post({"mode": "econ", "zoneList": "1"})),
+            asyncio.ensure_future(queue.post(switch)),
+        ]
+        await until(lambda: queue.pending.get("type") == "cool")
+        self.assertEqual(dict(queue.pending), {"zoneList": "1", **switch})
+        await queue.stop()
+        await asyncio.gather(*requests, return_exceptions=True)
 
     async def test_switch_does_not_merge_into_a_waiting_set_point(self):
         # The set point is per type: it goes first, for heat.
@@ -340,11 +399,17 @@ class TestTypeSwitchMerging(MemoryTestCase):
         self.assertEqual(self.link.zone_info.set_point, 24)
 
     async def test_same_type_is_not_a_switch(self):
-        # Heat chosen while heating changes no type: the mode stands.
+        # Heat chosen while heating changes no type: the mode stands, in
+        # the overlay and merged.
         queue = self.start(WINDOW)
         preset = asyncio.ensure_future(queue.post({"mode": "econ"}))
         await asyncio.sleep(0.05)
-        await asyncio.gather(preset, queue.post({"system": "on", "type": "heat"}))
+        heat = asyncio.ensure_future(queue.post({"system": "on", "type": "heat"}))
+        await until(lambda: queue.pending.get("type") == "heat")
+        self.assertEqual(
+            dict(queue.pending), {"mode": "econ", "system": "on", "type": "heat"}
+        )
+        await asyncio.gather(preset, heat)
         self.assertEqual(
             self.unit.posts, [{"mode": "econ", "system": "on", "type": "heat"}]
         )
@@ -392,7 +457,7 @@ class TestOffNeverMerges(MemoryTestCase):
         await until(lambda: self.unit.posts)
         twenty = asyncio.ensure_future(queue.post({"setPoint": "20"}))
         off = asyncio.ensure_future(queue.post({"system": "off"}))
-        await asyncio.sleep(0.01)
+        await until(lambda: queue.pending.get("system") == "off")
         self.link.gate.set()
         results = await asyncio.gather(on, twenty, off, return_exceptions=True)
         # 20 is sent while on, then off: not one post turning it off.
@@ -429,7 +494,7 @@ class TestOffNeverMerges(MemoryTestCase):
         await until(lambda: self.unit.posts)
         off = asyncio.ensure_future(queue.post({"system": "off"}))
         econ = asyncio.ensure_future(queue.post({"mode": "econ"}))
-        await asyncio.sleep(0.01)
+        await until(lambda: queue.pending.get("mode") == "econ")
         self.link.gate.set()
         await asyncio.gather(busy, off, econ)
         self.assertEqual(
@@ -484,6 +549,21 @@ class TestVerification(MemoryTestCase):
         await queue.post({"setPoint": "22"})
         self.assertEqual(self.unit.posts, [{"setPoint": "22"}])
         self.assertEqual(self.link.zone_info.set_point, 22)
+
+    async def test_wall_change_while_pending_replaces_overlay(self):
+        queue = self.start()
+
+        def wall_change(fields):
+            self.link.after_post = None
+            self.unit.state["setPoint"] = "20"
+            self.link.push()
+
+        self.link.after_post = wall_change
+        await queue.post({"setPoint": "22", "mode": "fan"})
+        # The wall's set point shows; the mode stays requested.
+        self.assertEqual(
+            self.pending, [{"setPoint": "22", "mode": "fan"}, {"mode": "fan"}, {}]
+        )
 
     async def test_rejected_command(self):
         queue = self.start()
@@ -600,6 +680,16 @@ class TestQueueLifecycle(MemoryTestCase):
         self.link.connect()
         await request
         self.assertEqual(self.unit.posts, [{"setPoint": "24"}])
+
+    async def test_pending_follows_queue(self):
+        queue = self.start()
+        await asyncio.gather(
+            queue.post({"setPoint": "24"}), queue.post({"mode": "econ"})
+        )
+        self.assertEqual(
+            self.pending,
+            [{"setPoint": "24"}, {"setPoint": "24", "mode": "econ"}, {}],
+        )
 
     async def test_stop_fails_queued_commands(self):
         queue = self.start()

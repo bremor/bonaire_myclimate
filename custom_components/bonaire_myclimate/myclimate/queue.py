@@ -12,7 +12,8 @@ import collections
 import enum
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
 
 from . import commands, messages
 from .channel import Channel, ConnectionLost
@@ -23,9 +24,11 @@ from .timings import Timings
 
 _LOGGER = logging.getLogger(__name__)
 
+_EMPTY: Mapping[str, str] = MappingProxyType({})
+
 
 class _Kind(enum.Enum):
-    POST = "post"  # merged, verified against the zone info after its ack
+    POST = "post"  # merged, verified, shown in the overlay
     RAW = "raw"  # sent as given, acknowledged only
     REFRESH = "refresh"  # a zone info request
 
@@ -40,6 +43,10 @@ class _Item:
     # runs until then, and earlier callers time out on their own.
     deadline: float
     future: "asyncio.Future[None]"
+    # Zone info when the command started, and fields since changed by
+    # others, which the overlay no longer shows.
+    baseline: ZoneInfo | None = None
+    overridden: set[str] = field(default_factory=set)
 
 
 def _turns_off(fields: Mapping[str, str]) -> bool:
@@ -107,8 +114,12 @@ class CommandQueue:
       finds the connection gone uses none.
     - `stop()` fails every command at once with STOPPED: callers do not
       wait out their deadlines once the client stops.
+    - `pending` overlays the requested fields until the command finishes,
+      so controls do not bounce back; a field someone else changes
+      meanwhile leaves the overlay, so a wall change is not hidden.
 
-    `zone_info()` is the unit's last reported zone info.
+    `zone_info()` is the unit's last reported zone info, as published;
+    `zone_info_changed()` is called each time one is published.
     """
 
     def __init__(
@@ -117,11 +128,13 @@ class CommandQueue:
         channel: Channel,
         zone_info: Callable[[], ZoneInfo | None],
         create_task: TaskFactory,
+        on_pending: Callable[[Mapping[str, str]], None],
         timings: Timings | None = None,
     ) -> None:
         self._channel = channel
         self._zone_info = zone_info
         self._create_task = create_task
+        self._on_pending = on_pending
         self._timings = timings or Timings()
 
         self._waiting: collections.deque[_Item] = collections.deque()
@@ -129,6 +142,11 @@ class CommandQueue:
         self._wakeup = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
+        self._pending: Mapping[str, str] = _EMPTY
+
+    @property
+    def pending(self) -> Mapping[str, str]:
+        return self._pending
 
     def start(self) -> None:
         if self._task is None and not self._stopped:
@@ -149,6 +167,29 @@ class CommandQueue:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         self._current = None
+        self._update_pending()
+
+    def zone_info_changed(self) -> None:
+        """A zone info was published: drop fields changed by someone else.
+
+        A field of the command in flight at a third value (neither requested
+        nor from before) leaves the overlay.
+        """
+        item = self._current
+        zone_info = self._zone_info()
+        if (
+            item is None
+            or item.kind is not _Kind.POST
+            or item.baseline is None
+            or zone_info is None
+        ):
+            return
+        for name, wanted in item.fields.items():
+            reported = zone_info.field(name)
+            ours = (wanted, item.baseline.field(name))
+            if not any(commands.same_field(name, reported, value) for value in ours):
+                item.overridden.add(name)
+        self._update_pending()
 
     # Requests
 
@@ -180,6 +221,8 @@ class CommandQueue:
             item.future.add_done_callback(_retrieve)
             self._waiting.append(item)
             self._wakeup.set()
+        if kind is _Kind.POST:
+            self._update_pending()
 
         # Not asyncio.shield: that logs the item's error when it comes after
         # this caller gave up. `wait` leaves the item running for the rest.
@@ -262,6 +305,7 @@ class CommandQueue:
                 item.future.set_result(None)
         finally:
             self._current = None
+        self._update_pending()
 
     async def _run(self, item: _Item) -> None:
         loop = asyncio.get_running_loop()
@@ -291,6 +335,7 @@ class CommandQueue:
             # Nothing to change: sending it would only cost a confirmation.
             _LOGGER.debug("Command changes nothing, not sent: %s", item.fields)
             return
+        item.baseline = current
         await self._attempts(dict(item.fields), verify=True)
 
     async def _attempts(self, fields: dict[str, str] | None, *, verify: bool) -> None:
@@ -345,3 +390,25 @@ class CommandQueue:
                 ),
             )
             raise
+
+    def _update_pending(self) -> None:
+        pending: dict[str, str] = {}
+        for item in (self._current, *self._waiting):
+            if item is None or item.kind is not _Kind.POST:
+                continue
+            type_now = pending.get("type") or self._reported_type()
+            if _switches_type(item.fields, type_now):
+                # An earlier mode and set point were for the old type and
+                # are unknown until the unit reports. The zones stay as
+                # shown, so a zone change is built from the zones the user
+                # sees.
+                for name in _old_type_fields(pending, item.fields):
+                    del pending[name]
+            pending.update(
+                (name, value)
+                for name, value in item.fields.items()
+                if name not in item.overridden
+            )
+        if pending != self._pending:
+            self._pending = MappingProxyType(pending) if pending else _EMPTY
+            self._on_pending(self._pending)
