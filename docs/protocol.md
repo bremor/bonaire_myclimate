@@ -6,12 +6,49 @@ from captures of one heat/cool unit with two zones and one wall controller
 Evaporative details come from issues #30 and #43 and PR #42. Open questions
 are listed under [Unknowns](#unknowns).
 
+Examples use made-up values: serial `000-0000-000001`, unit `192.0.2.34`,
+client `192.0.2.30`.
+
+## Transport
+
+The client broadcasts a discovery request to UDP port 10001. The unit
+answers by connecting to the client on TCP port 10003, from the address in
+its reply; the client never dials the unit.
+
+The reply's `port` (10002) accepts a direct connection only while a
+connect-back session is open, and that connection gets no pushes, so it is
+no alternative to the connect-back.
+
 ## Messages
 
 Every message is one XML document with root `<myclimate>`, sent on a
 single line with no length prefix. A read may hold part of a message or
 several, so the stream is split on `<myclimate` … `</myclimate>`. The
 examples below are indented for reading.
+
+### Discovery
+
+```xml
+<myclimate>
+  <get>discovery</get>
+  <ip>192.0.2.30</ip>
+  <platform>android</platform>
+  <version>1.0.0</version>
+</myclimate>
+```
+
+The reply is the first message on the unit's connection:
+
+```xml
+<myclimate>
+  <response>discovery</response>
+  <ip>192.0.2.34</ip>
+  <serial>000-0000-000001</serial>
+  <version>1.2.3</version>
+  <port>10002</port>
+  <status>router</status>
+</myclimate>
+```
 
 ### Installation
 
@@ -77,4 +114,5 @@ may be absent.
 
 ## Unknowns
 
+- What the discovery reply's `status` means.
 - Whether evap `thermo`'s `setPoint` is a level rather than °C (PR #42).

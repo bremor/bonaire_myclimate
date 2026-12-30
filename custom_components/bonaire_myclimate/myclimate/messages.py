@@ -1,12 +1,18 @@
-"""Decode and classify MyClimate XML messages."""
+"""Decode, classify and build MyClimate XML messages."""
 
 import logging
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from enum import StrEnum
 
 from .const import MAX_MESSAGE_SIZE
 
 _LOGGER = logging.getLogger(__name__)
+
+_DISCOVERY_REQUEST = (
+    "<myclimate><get>discovery</get><ip>{}</ip>"
+    "<platform>android</platform><version>1.0.0</version></myclimate>"
+)
 
 
 class MessageFramer:
@@ -83,6 +89,7 @@ class MessageFramer:
 class MessageType(StrEnum):
     """Kinds of message the device sends."""
 
+    DISCOVERY = "discovery"
     INSTALLATION = "installation"
     ZONE_INFO = "zone_info"
     UNKNOWN = "unknown"
@@ -104,8 +111,32 @@ def decode(data: bytes) -> ET.Element | None:
 def classify(root: ET.Element) -> MessageType:
     """Work out what kind of message this is."""
     response = root.findtext("response")
+    if response == "discovery":
+        return MessageType.DISCOVERY
     if response == "installation":
         return MessageType.INSTALLATION
     if response == "getzoneinfo" or root.findtext("post") == "postzoneinfo":
         return MessageType.ZONE_INFO
     return MessageType.UNKNOWN
+
+
+@dataclass(frozen=True)
+class DiscoveryReply:
+    """The unit's answer to a discovery broadcast."""
+
+    ip: str
+    serial: str
+    version: str
+
+    @classmethod
+    def from_xml(cls, root: ET.Element) -> "DiscoveryReply":
+        return cls(
+            ip=root.findtext("ip") or "",
+            serial=root.findtext("serial") or "",
+            version=root.findtext("version") or "",
+        )
+
+
+def build_discovery(local_ip: str) -> bytes:
+    """The discovery request, asking the unit to connect back to `local_ip`."""
+    return _DISCOVERY_REQUEST.format(local_ip).encode()

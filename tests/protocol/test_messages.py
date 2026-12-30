@@ -1,13 +1,14 @@
-"""Tests for MyClimate message decoding and classification."""
+"""Tests for MyClimate message decoding, classification and building."""
 
 import unittest
 
 from myclimate import messages
-from myclimate.messages import MessageType
+from myclimate.messages import DiscoveryReply, MessageType
 
 from tests.fixtures import load_fixture
 
 CLASSIFICATIONS = {
+    "discovery.xml": MessageType.DISCOVERY,
     "installation.xml": MessageType.INSTALLATION,
     "installation_common.xml": MessageType.INSTALLATION,
     "installation_evap.xml": MessageType.INSTALLATION,
@@ -52,6 +53,27 @@ class TestDecode(unittest.TestCase):
     def test_bad_xml(self):
         with self.assertLogs("myclimate.messages", level="WARNING"):
             self.assertIsNone(messages.decode(b"<myclimate>"))
+
+
+class TestDiscoveryReply(unittest.TestCase):
+    def test_discovery_reply_fields(self):
+        reply = DiscoveryReply.from_xml(messages.decode(load_fixture("discovery.xml")))
+        self.assertEqual(reply.ip, "192.0.2.34")
+        self.assertEqual(reply.serial, "000-0000-000001")
+        self.assertEqual(reply.version, "1.2.3")
+
+    def test_missing_fields_empty(self):
+        root = messages.decode(b"<myclimate><response>discovery</response></myclimate>")
+        self.assertEqual(DiscoveryReply.from_xml(root), DiscoveryReply("", "", ""))
+
+
+class TestBuild(unittest.TestCase):
+    def test_discovery(self):
+        self.assertEqual(
+            messages.build_discovery("192.0.2.30"),
+            b"<myclimate><get>discovery</get><ip>192.0.2.30</ip>"
+            b"<platform>android</platform><version>1.0.0</version></myclimate>",
+        )
 
 
 if __name__ == "__main__":
