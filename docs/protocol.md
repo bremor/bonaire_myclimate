@@ -68,7 +68,9 @@ Request: `<myclimate><get>installation</get></myclimate>`
 
 An appliance is present only if its `zoneList` is not empty: the unit above
 has no evap. A system without zones lists the single zone `Common`
-(issues #14, #30).
+(issues #14, #30). `Common` is the system as a whole, not a zone, and
+cannot be turned off. It may also be listed beside numbered zones
+(`Common,1,2`).
 
 ### Zone info
 
@@ -116,6 +118,9 @@ may be absent.
 | evap | `thermo` | level `1`–`8` | – |
 | evap | `manual`, `fan` | – | `1`–`8` |
 | evap | `boost` | – | `8` |
+
+Each type remembers its own mode and set point, restored when switching
+back to it; the zone selection is shared by all types.
 
 ## Session
 
