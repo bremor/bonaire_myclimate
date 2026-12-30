@@ -118,8 +118,10 @@ class CommandQueue:
       or after it: settings meant for while it is on are sent while it is
       on, and one failing does not fail the other's callers.
     - A type switch does not merge into a waiting post that sets a mode or
-      set point it does not set itself: those belong to the old type, so
-      they go first, and the switch then restores the new type's own.
+      set point, even one it sets as well: the unit keeps them per type, so
+      those are the old type's and go first. Only a waiting switch without
+      a set point is replaced, its mode with it: that type was never
+      started.
     - A post whose fields all match the latest zone info is not sent: it
       would cost a confirmation and change nothing.
     - A zone change to a set sharing no zone with the current one goes
@@ -291,7 +293,7 @@ class CommandQueue:
         if kind is _Kind.POST:
             # The last waiting post, unless a raw command came after it;
             # never when either turns the system off, nor a type switch
-            # into a post with old-type fields it does not set itself.
+            # into a post with a mode or set point for the old type.
             last = next(
                 (i for i in reversed(self._waiting) if i.kind is not _Kind.REFRESH),
                 None,
@@ -303,9 +305,16 @@ class CommandQueue:
                 or _turns_off(fields)
             ):
                 return None
-            switch = _switches_type(fields, self._type_queued())
-            if switch and _old_type_fields(last.fields, fields):
+            if not _switches_type(fields, self._type_queued()):
+                return last
+            if "setPoint" in last.fields:
                 return None
+            if "mode" in last.fields:
+                # A waiting switch is replaced, with the mode it names.
+                replaced = "mode" in fields and _switches_type(
+                    last.fields, self._type_queued(before=last)
+                )
+                return last if replaced else None
             return last
         if kind is _Kind.REFRESH:
             return next((i for i in self._waiting if i.kind is _Kind.REFRESH), None)
@@ -315,14 +324,33 @@ class CommandQueue:
         zone_info = self._zone_info()
         return zone_info.field("type") if zone_info is not None else None
 
-    def _type_queued(self) -> str | None:
+    def _type_queued(self, before: _Item | None = None) -> str | None:
         """The type in effect once the command in flight and every waiting
-        one apply: the last type they set, else the unit's."""
+        one (those ahead of `before`, if given) apply: the last type they
+        set, else the unit's."""
         type_ = self._reported_type()
         for item in (self._current, *self._waiting):
+            if item is not None and item is before:
+                break
             if item is not None and "type" in item.fields:
                 type_ = item.fields["type"]
         return type_
+
+    def modes_queued(self) -> dict[str, str]:
+        """The mode each type gets from the command in flight and the
+        waiting ones, fan only aside."""
+        modes: dict[str, str] = {}
+        type_ = self._reported_type()
+        for item in (self._current, *self._waiting):
+            if item is None or item.kind is not _Kind.POST:
+                continue
+            type_ = item.fields.get("type", type_)
+            mode = item.fields.get("mode")
+            if "mode" in item.overridden or type_ is None or mode is None:
+                continue
+            if commands.is_resumable(type_, mode):
+                modes[type_] = mode
+        return modes
 
     # Worker
 

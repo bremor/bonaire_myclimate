@@ -8,6 +8,7 @@ import unittest
 import xml.etree.ElementTree as ET
 from dataclasses import replace
 
+from myclimate import commands
 from myclimate.client import MyClimateClient, MyClimateState
 from myclimate.discovery import DiscoveryTarget
 from myclimate.errors import (
@@ -202,7 +203,7 @@ class TestLifecycle(ClientTestCase):
         client = await self.start(replace(FAST, command_deadline=5.0))
         self.unit.answer_posts = False
         loop = asyncio.get_running_loop()
-        commands = [
+        requests = [
             asyncio.ensure_future(client.send({"setPoint": "24"})),
             asyncio.ensure_future(client.send_raw({"setPoint": "25"})),
             asyncio.ensure_future(client.refresh()),
@@ -210,7 +211,7 @@ class TestLifecycle(ClientTestCase):
         await until(lambda: self.unit.posts)
         started = loop.time()
         await asyncio.gather(client.stop(), client.stop())
-        results = await asyncio.gather(*commands, return_exceptions=True)
+        results = await asyncio.gather(*requests, return_exceptions=True)
 
         self.assertLess(loop.time() - started, 1.0)
         for result in results:
@@ -256,6 +257,64 @@ class TestCommands(ClientTestCase):
         self.unit.state["setPoint"] = "26"  # changed at the wall, not pushed
         await client.refresh()
         self.assertEqual(client.state.zone_info.set_point, 26)
+
+    async def test_last_modes_follow_the_unit(self):
+        client = await self.start()
+        self.assertEqual(dict(client.last_modes), {"heat": "thermo"})
+
+        def at_the_wall(**fields):
+            self.unit.state.update(fields)
+            self.unit.push_now()
+
+        at_the_wall(mode="econ")
+        await until(lambda: client.state.zone_info.mode == "econ")
+        at_the_wall(mode="fan", fanSpeed="3")
+        await until(lambda: client.state.zone_info.mode == "fan")
+        # Fan only is no mode to come back to.
+        self.assertEqual(dict(client.last_modes), {"heat": "econ"})
+
+        at_the_wall(type="cool", mode="program")
+        await until(lambda: client.state.zone_info.mode == "program")
+        self.assertEqual(dict(client.last_modes), {"heat": "econ", "cool": "program"})
+
+    async def test_cool_after_fan_only_and_heat_is_not_fan_only(self):
+        client = await self.start()
+
+        async def choose(command):
+            state = client.state
+            await client.send(
+                command(state.installation, state.zone_info, client.last_modes)
+            )
+
+        await choose(commands.cool)
+        await client.send({"mode": "fan"})
+        await choose(commands.heat)
+        self.assertEqual(self.unit._remembered["cool"]["mode"], "fan")
+        await choose(commands.cool)
+        self.assertEqual(client.state.zone_info.mode, "thermo")
+
+    async def test_last_modes_count_a_mode_not_confirmed_yet(self):
+        client = await self.start(replace(FAST, merge_window=0.05))
+        requests = [asyncio.ensure_future(client.send({"mode": "econ"}))]
+        await asyncio.sleep(0)
+        self.assertEqual(dict(client.last_modes), {"heat": "econ"})
+        for fields in (
+            {"system": "on", "type": "cool", "mode": "program"},
+            {"mode": "fan"},
+        ):
+            requests.append(asyncio.ensure_future(client.send(fields)))
+            await asyncio.sleep(0)
+        # Each mode counts for the type it was chosen in; fan only for none.
+        self.assertEqual(client.last_modes["heat"], "econ")
+        self.assertNotEqual(client.last_modes.get("cool"), "fan")
+        await asyncio.gather(*requests)
+
+    async def test_last_modes_forget_a_mode_the_unit_refused(self):
+        client = await self.start()
+        self.unit.ack_script = [(1.0, "error")]
+        with self.assertRaises(CommandError):
+            await client.send({"mode": "econ"})
+        self.assertEqual(dict(client.last_modes), {"heat": "thermo"})
 
     async def test_pending_shown_until_confirmed(self):
         client = await self.start()

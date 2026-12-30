@@ -297,6 +297,36 @@ class TestTypeSwitchMerging(MemoryTestCase):
         await asyncio.gather(preset, queue.post(switch))
         self.assertEqual(self.unit.posts, [{"mode": "econ"}, switch])
 
+    async def test_switch_with_a_mode_does_not_merge_into_a_waiting_mode(self):
+        # Both set a mode, but econ is heat's: merged, heat would lose it.
+        queue = self.start(WINDOW)
+        preset = asyncio.ensure_future(queue.post({"mode": "econ"}))
+        await asyncio.sleep(0.05)
+        switch = {"system": "on", "type": "cool", "mode": "thermo"}
+        await asyncio.gather(preset, queue.post(switch))
+        self.assertEqual(self.unit.posts, [{"mode": "econ"}, switch])
+        self.assertEqual(self.unit._remembered["heat"]["mode"], "econ")
+
+    async def test_switch_does_not_merge_into_a_mode_sent_with_its_type(self):
+        # Heat chosen again while heating is no switch: econ stays heat's.
+        queue = self.start(WINDOW)
+        heat = {"system": "on", "type": "heat", "mode": "econ"}
+        first = asyncio.ensure_future(queue.post(heat))
+        await asyncio.sleep(0.05)
+        switch = {"system": "on", "type": "cool", "mode": "thermo"}
+        await asyncio.gather(first, queue.post(switch))
+        self.assertEqual(self.unit.posts, [heat, switch])
+
+    async def test_switch_replaces_a_waiting_switch(self):
+        # Cool, then heat after all: cool is never started.
+        queue = self.start(WINDOW)
+        cool = {"system": "on", "type": "cool", "mode": "thermo"}
+        first = asyncio.ensure_future(queue.post(cool))
+        await asyncio.sleep(0.05)
+        heat = {"system": "on", "type": "heat", "mode": "econ"}
+        await asyncio.gather(first, queue.post(heat))
+        self.assertEqual(self.unit.posts, [heat])
+
     async def test_mode_merges_into_a_waiting_switch(self):
         # A mode chosen after the switch is meant for the new type.
         queue = self.start(WINDOW)
@@ -388,15 +418,16 @@ class TestTypeSwitchMerging(MemoryTestCase):
         self.assertEqual(self.unit.posts, [{"zoneList": "1", **switch}])
         self.assertEqual(self.unit.state["zoneList"], "1")
 
-    async def test_switch_with_its_own_set_point_merges_into_a_waiting_one(self):
-        # The switch sets the set point itself, so nothing of heat's is lost.
+    async def test_switch_with_its_own_set_point_does_not_merge_into_one(self):
+        # Each set point is for its own type: heat keeps 20, cool gets 25.
         queue = self.start(WINDOW)
         first = asyncio.ensure_future(queue.post({"setPoint": "20"}))
         await asyncio.sleep(0.05)
-        switch = {"system": "on", "type": "cool", "setPoint": "24"}
+        switch = {"system": "on", "type": "cool", "setPoint": "25"}
         await asyncio.gather(first, queue.post(switch))
-        self.assertEqual(self.unit.posts, [switch])
-        self.assertEqual(self.link.zone_info.set_point, 24)
+        self.assertEqual(self.unit.posts, [{"setPoint": "20"}, switch])
+        self.assertEqual(self.unit._remembered["heat"]["setPoint"], "20")
+        self.assertEqual(self.link.zone_info.set_point, 25)
 
     async def test_same_type_is_not_a_switch(self):
         # Heat chosen while heating changes no type: the mode stands, in

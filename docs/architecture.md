@@ -81,10 +81,16 @@ The values are in `Timings`; tests scale them down.
 - **A context change is never merged with settings meant for the previous
   context.** Nothing merges with turning the system off, in either
   direction: settings meant for while it is on go out while it is on. A
-  type switch does not absorb a waiting mode or set point it does not set
-  itself: those belong to the old type (the unit keeps them per type), so
-  they go first. Zones are shared by all types, so a zone change may merge
-  into a switch, and settings sent after a switch may too.
+  type switch does not absorb a waiting mode or set point, even one it sets
+  as well: those belong to the old type (the unit keeps them per type), so
+  they go first. It does replace a waiting switch without a set point: that
+  type was never started. Zones are shared by all types, so a zone change
+  may merge into a switch, and settings sent after a switch may too.
+- **A type switch names the mode to come back to.** The unit would restore
+  the type's own last mode, which may be fan only. The client keeps the
+  mode each type was last asked for or reported in, fan only aside, and the
+  switch sends it; `thermo` (evap: `manual`) if none was seen yet. Leaving
+  fan only for the same type sends it too.
 - **Zones that swap entirely go through the union first** (both sets on,
   then the new one) when they go from lower-numbered zones to higher ones:
   the direction in which the unit turns the fan off. Zone ids that are not
