@@ -15,6 +15,7 @@ protocol as far as it is known is in [docs/protocol.md](docs/protocol.md).
 - One climate entity for the whole system: on/off, heat, cool and fan only,
   the target temperature, zones as presets, and heat modes and fan speeds as
   fan modes.
+- Whether Home Assistant can reach the unit.
 - Only the modes your unit has, detected from its installation.
 - Changes made at the wall controller show up within seconds.
 
@@ -39,14 +40,20 @@ cooling is supported from user reports but has not been tried on hardware.
 ## Setup
 
 **Settings > Devices & services > Add integration**, search for "Bonaire
-MyClimate" and submit. Home Assistant then looks for the unit and waits up to
-30 seconds for it; if no unit answers, it keeps trying.
+MyClimate" and submit. Home Assistant then looks for the unit, and
+keeps trying until it answers.
 
 ## Entities
 
 - `climate.bonaire_myclimate`: the whole system. Its presets are the
   combinations of your zones, such as `1,2`; its fan modes are `econ`,
   `thermo` and `boost` for heat, and otherwise the fan speeds.
+- `binary_sensor.bonaire_myclimate_connectivity`: on while Home Assistant
+  can reach the unit (diagnostic). It stays available when everything
+  else is not, so it is the one to use in an alert. A session that is lost
+  and restored within seconds does not turn it off: it goes off when
+  reconnecting has failed three times in a row, which is also when the
+  other entities become unavailable.
 
 The entity IDs are fixed and do not depend on the unit's serial, so a
 replaced Wi-Fi module just works.
@@ -126,6 +133,11 @@ answered for about five minutes. Close any other app connected to the
 unit; if that does not help, switch the unit off at the wall for a few
 seconds to restart its Wi-Fi module. The notice clears by itself once the
 connection has held for about 30 seconds.
+
+### "Bonaire MyClimate cannot use TCP port 10003"
+
+Something else on the host, such as another integration, uses the port
+the unit connects back to. Stop it; the notice clears within 30 seconds.
 
 ### Reporting a problem
 

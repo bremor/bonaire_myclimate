@@ -52,6 +52,18 @@ channel and the latest zone info.
 The values are in `Timings`, and the Home Assistant layer's own in the
 coordinator's `Thresholds`; tests scale both down.
 
+Setup never waits for the unit or retries. It adds the platforms before
+starting the client, so the connectivity sensor starts off and the
+logbook, which skips an entity's first state, shows it turning on. The
+climate entity is added when the unit first reports its installation, never
+before: Home Assistant saves an entity's HVAC modes and shows them while
+the entity is not loaded, so one added early would save only off, and
+HomeKit Bridge, which reads the list once at its start, would offer
+nothing else. A taken port 10003 is retried every 30 s
+with a Repairs issue; the coordinator starts and stops the client and owns
+that retry, so stopping ends it before the issue is cleared. The
+coordinator also sets the device's firmware version and serial.
+
 ## Rules not to break
 
 - **One request at a time** on a connection. The unit's replies carry no

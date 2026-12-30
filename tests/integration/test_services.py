@@ -8,7 +8,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.schema import vol
-from tests.integration.common import until
+from tests.integration.common import set_up, until
 from tests.sim.unit import SimulatedUnit
 
 SERVICE = "send_raw_command"
@@ -156,8 +156,7 @@ async def test_service_registered_once(
     # Not tied to the entry: still there while nothing is loaded.
     assert hass.services.has_service(DOMAIN, SERVICE)
 
-    assert await hass.config_entries.async_setup(loaded_entry.entry_id)
-    await hass.async_block_till_done()
+    await set_up(hass, loaded_entry)
 
     assert list(hass.services.async_services_for_domain(DOMAIN)) == [SERVICE]
     assert hass.services.async_services_for_domain(DOMAIN)[SERVICE] is registered

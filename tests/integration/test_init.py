@@ -1,5 +1,6 @@
 """Setting up and unloading the entry against the simulated unit."""
 
+import asyncio
 import json
 import socket
 from pathlib import Path
@@ -7,20 +8,25 @@ from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.const import (
+    EVENT_HOMEASSISTANT_STOP,
+    STATE_OFF,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.bonaire_myclimate.const import DOMAIN, NAME
+from custom_components.bonaire_myclimate.const import DOMAIN, ISSUE_PORT_IN_USE, NAME
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
 from tests.integration.common import (
     ENTITY_ID,
     HOST,
     SERIAL,
     UNIQUE_ID,
-    assert_not_ready,
+    set_up,
     sim_coordinator,
     until,
 )
@@ -28,6 +34,7 @@ from tests.sim.unit import SimulatedUnit
 
 COMPONENT = Path(__file__).parents[2] / "custom_components" / "bonaire_myclimate"
 DELETE = b"<myclimate><delete>connection</delete></myclimate>"
+CONNECTIVITY_ID = "binary_sensor.bonaire_myclimate_connectivity"
 
 
 async def test_setup_and_unload(
@@ -36,8 +43,7 @@ async def test_setup_and_unload(
     use_sim: None,
     unit: SimulatedUnit,
 ) -> None:
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await set_up(hass, config_entry)
 
     assert config_entry.state is ConfigEntryState.LOADED
     coordinator = config_entry.runtime_data
@@ -70,39 +76,97 @@ async def test_shutdown_stops_the_client(
     await until(lambda: DELETE in unit.received)
 
 
-async def test_port_in_use_not_ready(
+async def test_port_in_use_tried_again(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     unit: SimulatedUnit,
 ) -> None:
-    with socket.socket() as busy:
-        busy.bind((HOST, 0))
-        busy.listen()
-        port = busy.getsockname()[1]
-        with patch(
-            "custom_components.bonaire_myclimate.BonaireCoordinator",
-            sim_coordinator(unit, local_port=port),
-        ):
-            assert not await hass.config_entries.async_setup(config_entry.entry_id)
+    """Loaded meanwhile, with an issue: no setup retry removes the sensor."""
+    with patch(
+        "custom_components.bonaire_myclimate.coordinator.PORT_RETRY_INTERVAL", 0.05
+    ):
+        with socket.socket() as busy:
+            busy.bind((HOST, 0))
+            busy.listen()
+            port = busy.getsockname()[1]
+            with patch(
+                "custom_components.bonaire_myclimate.BonaireCoordinator",
+                sim_coordinator(unit, local_port=port),
+            ):
+                assert await hass.config_entries.async_setup(config_entry.entry_id)
+                await hass.async_block_till_done()
 
-    assert_not_ready(config_entry, "port_in_use")
+            assert config_entry.state is ConfigEntryState.LOADED
+            connectivity = hass.states.get(CONNECTIVITY_ID)
+            assert connectivity is not None
+            assert connectivity.state == STATE_OFF
+            issue = port_issue(hass)
+            assert issue is not None
+            assert issue.translation_placeholders == {"port": "10003"}
+
+        await until(lambda: config_entry.runtime_data.client.state.connected)
+        await hass.async_block_till_done()
+
+    assert port_issue(hass) is None
+    climate = hass.states.get(ENTITY_ID)
+    assert climate is not None
+    assert climate.state != STATE_UNAVAILABLE
 
 
-async def test_no_response_not_ready(
+async def test_unload_while_the_port_is_retried_clears_the_issue(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
     unit: SimulatedUnit,
 ) -> None:
+    """The retry ends before the issue is cleared, so it cannot come back."""
     with (
         patch(
-            "custom_components.bonaire_myclimate.BonaireCoordinator",
-            sim_coordinator(unit, connect=False),
+            "custom_components.bonaire_myclimate.coordinator.PORT_RETRY_INTERVAL",
+            0.01,
         ),
-        patch("custom_components.bonaire_myclimate.CONNECT_TIMEOUT", 0.2),
+        socket.socket() as busy,
     ):
-        assert not await hass.config_entries.async_setup(config_entry.entry_id)
+        busy.bind((HOST, 0))
+        busy.listen()
+        with patch(
+            "custom_components.bonaire_myclimate.BonaireCoordinator",
+            sim_coordinator(unit, local_port=busy.getsockname()[1]),
+        ):
+            assert await hass.config_entries.async_setup(config_entry.entry_id)
+            await hass.async_block_till_done()
+        assert port_issue(hass) is not None
 
-    assert_not_ready(config_entry, "no_response")
+        assert await hass.config_entries.async_unload(config_entry.entry_id)
+        assert port_issue(hass) is None
+        # Retries would have run several times by now.
+        await asyncio.sleep(0.1)
+        await hass.async_block_till_done()
+
+    assert port_issue(hass) is None
+
+
+def port_issue(hass: HomeAssistant) -> ir.IssueEntry | None:
+    return ir.async_get(hass).async_get_issue(DOMAIN, ISSUE_PORT_IN_USE)
+
+
+async def test_loads_without_the_unit(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    """The sensor off; no climate entity yet."""
+    with patch(
+        "custom_components.bonaire_myclimate.BonaireCoordinator",
+        sim_coordinator(unit, connect=False),
+    ):
+        assert await hass.config_entries.async_setup(config_entry.entry_id)
+        await hass.async_block_till_done()
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert hass.states.get(ENTITY_ID) is None
+    connectivity = hass.states.get(CONNECTIVITY_ID)
+    assert connectivity is not None
+    assert connectivity.state == STATE_OFF
     assert unit.connections == 0
 
 
@@ -116,7 +180,13 @@ async def test_fixed_ids(
         (entity.unique_id, entity.entity_id)
         for entity in er.async_entries_for_config_entry(entities, loaded_entry.entry_id)
     }
-    assert registered == {(UNIQUE_ID, ENTITY_ID)}
+    assert registered == {
+        (UNIQUE_ID, ENTITY_ID),
+        (
+            f"{UNIQUE_ID}_connectivity",
+            "binary_sensor.bonaire_myclimate_connectivity",
+        ),
+    }
 
     devices = dr.async_entries_for_config_entry(
         dr.async_get(hass), loaded_entry.entry_id
@@ -165,8 +235,7 @@ async def test_existing_entry_keeps_its_ids(
         suggested_object_id="bonaire_myclimate",
     )
 
-    assert await hass.config_entries.async_setup(entry.entry_id)
-    await hass.async_block_till_done()
+    await set_up(hass, entry)
 
     assert entry.state is ConfigEntryState.LOADED
     registered = entities.async_get(ENTITY_ID)

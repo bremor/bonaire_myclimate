@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
 from custom_components.bonaire_myclimate.const import DOMAIN
@@ -113,6 +113,17 @@ async def until(predicate: Callable[[], bool], seconds: float = 5.0) -> None:
         await asyncio.sleep(0.01)
 
 
+async def set_up(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Set up `entry`, then wait for its first session and its entities.
+
+    Setup does not wait for the unit: the climate entity is added once the
+    unit has answered.
+    """
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await until(lambda: entry.runtime_data.client.state.connected)
+    await hass.async_block_till_done()
+
+
 async def external(hass: HomeAssistant, unit: SimulatedUnit, **fields: str) -> None:
     """A change at the wall, pushed by the unit; wait until HA has it."""
     entry = hass.config_entries.async_entries(DOMAIN)[0]
@@ -127,13 +138,3 @@ async def external(hass: HomeAssistant, unit: SimulatedUnit, **fields: str) -> N
     unit.external_change(**fields)
     await until(reported)
     await hass.async_block_till_done()
-
-
-def assert_not_ready(entry: ConfigEntry, translation_key: str) -> None:
-    """The entry waits for a retry, for the given translated reason."""
-    assert entry.state is ConfigEntryState.SETUP_RETRY
-    # Home Assistant 2024.5 added the key; before it only the state is
-    # checked.
-    # compat(2024.5): drop the condition
-    if hasattr(entry, "error_reason_translation_key"):
-        assert entry.error_reason_translation_key == translation_key

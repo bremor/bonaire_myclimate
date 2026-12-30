@@ -82,7 +82,7 @@ jobs:
           # 2026.8.3: last on voluptuous.
           # compat(2026.9): drop the 2026.8 leg
           - {ha: "2026.8", ha_version: "2026.8.3", released: "2026-08-31", plugin: "0.13.357", python: "3.14"}
-          # 2026.9.4: probatio.
+          # 2026.9.4: probatio; last before binary_sensor.const.
           # compat(2026.10): drop the 2026.9 leg
           - {ha: "2026.9", ha_version: "2026.9.4", released: "2026-09-30", plugin: "0.13.367", python: "3.14"}
           # The newest the test plugin supports (requirements_test.txt),
