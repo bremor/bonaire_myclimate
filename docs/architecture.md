@@ -28,7 +28,10 @@ channel and the latest zone info.
 ## Connection life cycle
 
 1. **Discovery.** The session sends a UDP discovery request on port 10001
-   to each target the caller gives: a broadcast address, or the unit's own.
+   to each target the caller gives. The Home Assistant layer gives one per
+   network enabled in Home Assistant, to its broadcast address, or, when
+   the entry has the unit's address (`host`), only that address, from
+   whichever network reaches it: never both.
 2. **Connect back.** The unit connects to the TCP server on port 10003. Any
    address is accepted only while discovering; otherwise only the unit's.
 3. **Handshake.** The unit's discovery reply, then the installation and the
@@ -48,6 +51,10 @@ channel and the latest zone info.
    10 s for the first two minutes, then every 30 s, then every 60 s.
    After three failures in a row the entities become unavailable; they
    come back once a session is stable.
+8. **Stop.** The session ends with a delete; the unit closes the
+   connection a few seconds later. The config flow's connection test waits
+   for that close, at most 3 s, so the entry's setup right after finds the
+   unit free.
 
 The values are in `Timings`, and the Home Assistant layer's own in the
 coordinator's `Thresholds`; tests scale both down.

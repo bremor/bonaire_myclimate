@@ -2,8 +2,18 @@
   "config": {
     "step": {
       "user": {
-        "description": "Add the Bonaire MyClimate system on your network. The unit allows one local connection at a time: close any other app connected to it first."
+        "description": "Add the Bonaire MyClimate system on your network. Home Assistant looks for the unit when you submit. The unit allows one local connection at a time: close any other app connected to it first.",
+        "data": {
+          "host": "IP address"
+        },
+        "data_description": {
+          "host": "The unit's IP address. Leave empty to find the unit automatically."
+        }
       }
+    },
+    "error": {
+      "cannot_connect": "No MyClimate unit answered. Check that it is powered on, that no other app is connected to it, and that nothing else uses TCP port 10003. Found automatically, the unit must be on the same network as Home Assistant; if you gave an IP address, check it is the unit's.",
+      "invalid_host": "Enter an IPv4 address, such as 192.168.1.50, or leave it empty."
     },
     "abort": {
       "single_instance_allowed": "Bonaire MyClimate is already configured. Only one system is supported."
@@ -16,7 +26,7 @@
     },
     "power_cycle_module": {
       "title": "Bonaire MyClimate cannot reach the unit",
-      "description": "The unit has not answered for about five minutes. It allows one local connection at a time: first close any other app connected to it. If that does not help, power-cycle the Wi-Fi module (switch the unit off at the wall for a few seconds). This notice clears once the connection has held for about 30 seconds."
+      "description": "The unit has not answered for about five minutes. It allows one local connection at a time: first close any other app connected to it. If that does not help, power-cycle the Wi-Fi module (switch the unit off at the wall for a few seconds). If you gave the unit's IP address, check it has not changed. This notice clears once the connection has held for about 30 seconds."
     }
   },
   "exceptions": {

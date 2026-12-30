@@ -10,6 +10,7 @@ from typing import Any
 
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
@@ -35,6 +36,7 @@ from .myclimate import (
     ZoneInfo,
 )
 from .myclimate.const import BROADCAST_ADDRESS, PORT_LOCAL
+from .myclimate.discovery import local_ip_for
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -56,12 +58,40 @@ class Thresholds:
     repair_after: float = 300.0
 
 
-async def async_get_discovery_targets(hass: HomeAssistant) -> list[DiscoveryTarget]:
-    """Where to send discovery from: each enabled IPv4 address of HA.
+def parse_host(value: str | None) -> str | None:
+    """The unit's IPv4 address, trimmed; None if empty, for automatic.
 
-    Looked up on every discovery attempt, so a changed address or network
-    setting is used without a reload.
+    Raises ValueError for anything that cannot be the unit: a name, an
+    IPv6 address, or an unspecified, multicast or loopback address.
     """
+    host = (value or "").strip()
+    if not host:
+        return None
+    address = ipaddress.IPv4Address(host)
+    if address.is_unspecified or address.is_multicast or address.is_loopback:
+        raise ValueError(f"{host} cannot be the unit's address")
+    return host
+
+
+async def async_get_discovery_targets(
+    hass: HomeAssistant, host: str | None = None
+) -> list[DiscoveryTarget]:
+    """Where to send discovery: the unit's address if given, else broadcasts.
+
+    With `host`, only the unit, from the address that reaches it: never a
+    broadcast besides. Without, each enabled IPv4 address of HA sends to
+    its subnet's broadcast address. Looked up on every discovery attempt,
+    so a changed address or network setting is used without a reload.
+    """
+    if host is not None:
+        # Not network.async_get_source_ip: on a network not enabled in Home
+        # Assistant it gives an address the unit may not reach. Enabled is
+        # for finding devices; this one was named by the user.
+        try:
+            return [DiscoveryTarget(local_ip_for(host), host)]
+        except OSError:
+            _LOGGER.debug("No route to the MyClimate unit", exc_info=True)
+            return []
     targets: list[DiscoveryTarget] = []
     for adapter in await network.async_get_adapters(hass):
         if not adapter["enabled"]:
@@ -147,6 +177,7 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
         self._thresholds = thresholds or Thresholds()
         self._was_unreachable = False
         self._has_connected = False
+        self._warned_host: str | None = None
         self._device_shown: tuple[str | None, str | None] | None = None
         self._port_task: asyncio.Task[None] | None = None
         self._client = client_factory(
@@ -166,7 +197,7 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
         return self._client.started
 
     async def async_discovery_targets(self) -> list[DiscoveryTarget]:
-        return await async_get_discovery_targets(self.hass)
+        return await async_get_discovery_targets(self.hass, self._host())
 
     async def async_start(self) -> None:
         """Start the client; if the port is taken, retry in the background.
@@ -226,6 +257,26 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
                     "TCP port %s is free; looking for the MyClimate unit", PORT_LOCAL
                 )
                 return
+
+    def _host(self) -> str | None:
+        """The stored address, checked as the form checks it.
+
+        Data the form did not write (another release, an edit by hand) may
+        hold an empty or invalid value: that means automatic, with one
+        warning, rather than sending discovery nowhere.
+        """
+        stored = self.config_entry.data.get(CONF_HOST)
+        try:
+            return parse_host(stored)
+        except ValueError:
+            if stored != self._warned_host:
+                self._warned_host = stored
+                _LOGGER.warning(
+                    "The stored MyClimate address %r is not an IPv4 address the "
+                    "unit could have; finding the unit automatically",
+                    stored,
+                )
+            return None
 
     def _create_task(
         self,

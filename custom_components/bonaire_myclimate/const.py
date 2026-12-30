@@ -12,6 +12,9 @@ MODEL: Final = "MyClimate"
 # change with the unit; the other unique IDs add a suffix to it.
 BASE_ID: Final = "Bonaire MyClimate"
 
+# How long the config flow's connection test waits for the unit, in seconds.
+CONNECT_TIMEOUT: Final = 30.0
+
 # The Repairs issue shown while the unit cannot be reached.
 ISSUE_POWER_CYCLE: Final = "power_cycle_module"
 
