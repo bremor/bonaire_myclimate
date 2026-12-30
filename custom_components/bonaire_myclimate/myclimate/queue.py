@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from . import commands, messages
 from .channel import Channel, ConnectionLost
 from .errors import CommandError, CommandFailure, CommandNotAppliedError
-from .models import ZoneInfo
+from .models import PER_TYPE_FIELDS, ZoneInfo
 from .tasks import TaskFactory
 from .timings import Timings
 
@@ -25,20 +25,41 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class _Kind(enum.Enum):
-    POST = "post"  # verified against the zone info after its ack
+    POST = "post"  # merged, verified against the zone info after its ack
     RAW = "raw"  # sent as given, acknowledged only
     REFRESH = "refresh"  # a zone info request
 
 
 @dataclass(eq=False)
 class _Item:
-    """One queued unit of work."""
+    """One queued unit of work, shared by every caller merged into it."""
 
     kind: _Kind
     fields: dict[str, str]
-    # Loop time by which the caller wants an answer.
+    # Loop time by which the latest caller wants an answer: a merged item
+    # runs until then, and earlier callers time out on their own.
     deadline: float
     future: "asyncio.Future[None]"
+
+
+def _turns_off(fields: Mapping[str, str]) -> bool:
+    return fields.get("system") == "off"
+
+
+def _switches_type(fields: Mapping[str, str], type_now: str | None) -> bool:
+    """A new type: the unit restores that type's own mode and set point.
+
+    `type_now` is the type in effect before these fields. Its mode and set
+    point come back, except those these fields set.
+    """
+    return fields.get("type", type_now) != type_now
+
+
+def _old_type_fields(
+    earlier: Mapping[str, str], fields: Mapping[str, str]
+) -> list[str]:
+    """Per-type fields in `earlier` that `fields`, a switch, does not set."""
+    return [name for name in PER_TYPE_FIELDS if name in earlier and name not in fields]
 
 
 def _retrieve(future: "asyncio.Future[None]") -> None:
@@ -48,11 +69,29 @@ def _retrieve(future: "asyncio.Future[None]") -> None:
 
 
 class CommandQueue:
-    """Run, verify and confirm commands, one at a time.
+    """Merge, run, verify and confirm commands, one at a time.
 
     Each rule, and what it guards against:
 
     - One request at a time, in order: the unit's replies name no request.
+    - A post waiting for its turn absorbs newer posts (later values win per
+      field), and every caller gets the shared result: a burst of clicks
+      is not replayed one by one. A waiting refresh does not stop this:
+      the post keeps its place before it. A waiting refresh absorbs a
+      newer one.
+    - A post reaching an idle queue waits `Timings.merge_window` (fixed,
+      no cap) before it runs, so the posts sent with it (a scene, an
+      automation) go out with it as one. Only a post waits: a refresh, a
+      raw command or a post turning the system off merges with nothing,
+      and work behind a command in flight never waits.
+    - A post that turns the system off never merges with another, before
+      or after it: settings meant for while it is on are sent while it is
+      on, and one failing does not fail the other's callers.
+    - A type switch does not merge into a waiting post that sets a mode or
+      set point it does not set itself: those belong to the old type, so
+      they go first, and the switch then restores the new type's own.
+    - A post whose fields all match the latest zone info is not sent: it
+      would cost a confirmation and change nothing.
     - After the ack and the zone info that follows it, a field still at its
       value from before the command was not applied
       (`CommandNotAppliedError`, no retry); a third value means someone else
@@ -114,17 +153,17 @@ class CommandQueue:
     # Requests
 
     async def post(self, fields: Mapping[str, str]) -> None:
-        """Send state fields; verified and confirmed."""
+        """Send state fields; merged, verified and confirmed."""
         messages.build_post(fields)  # validates the keys
         await self._enqueue(_Kind.POST, dict(fields))
 
     async def post_raw(self, fields: Mapping[str, str]) -> None:
-        """Send fields as given: never verified, acknowledged only."""
+        """Send fields as given: never merged or verified, acknowledged only."""
         messages.build_post(fields)
         await self._enqueue(_Kind.RAW, dict(fields))
 
     async def refresh(self) -> None:
-        """Ask for zone info."""
+        """Ask for zone info; merged with a refresh already waiting."""
         await self._enqueue(_Kind.REFRESH, {})
 
     async def _enqueue(self, kind: _Kind, fields: dict[str, str]) -> None:
@@ -132,13 +171,18 @@ class CommandQueue:
             raise CommandError(CommandFailure.STOPPED, "Client stopped")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._timings.command_deadline
-        item = _Item(kind, fields, deadline, loop.create_future())
-        item.future.add_done_callback(_retrieve)
-        self._waiting.append(item)
-        self._wakeup.set()
+        item = self._mergeable(kind, fields)
+        if item is not None:
+            item.fields.update(fields)
+            item.deadline = max(item.deadline, deadline)
+        else:
+            item = _Item(kind, fields, deadline, loop.create_future())
+            item.future.add_done_callback(_retrieve)
+            self._waiting.append(item)
+            self._wakeup.set()
 
         # Not asyncio.shield: that logs the item's error when it comes after
-        # this caller gave up.
+        # this caller gave up. `wait` leaves the item running for the rest.
         await asyncio.wait([item.future], timeout=deadline - loop.time())
         if not item.future.done():
             raise CommandError(
@@ -147,6 +191,43 @@ class CommandQueue:
             )
         item.future.result()
 
+    def _mergeable(self, kind: _Kind, fields: Mapping[str, str]) -> _Item | None:
+        if kind is _Kind.POST:
+            # The last waiting post, unless a raw command came after it;
+            # never when either turns the system off, nor a type switch
+            # into a post with old-type fields it does not set itself.
+            last = next(
+                (i for i in reversed(self._waiting) if i.kind is not _Kind.REFRESH),
+                None,
+            )
+            if (
+                last is None
+                or last.kind is not _Kind.POST
+                or _turns_off(last.fields)
+                or _turns_off(fields)
+            ):
+                return None
+            switch = _switches_type(fields, self._type_queued())
+            if switch and _old_type_fields(last.fields, fields):
+                return None
+            return last
+        if kind is _Kind.REFRESH:
+            return next((i for i in self._waiting if i.kind is _Kind.REFRESH), None)
+        return None
+
+    def _reported_type(self) -> str | None:
+        zone_info = self._zone_info()
+        return zone_info.field("type") if zone_info is not None else None
+
+    def _type_queued(self) -> str | None:
+        """The type in effect once the command in flight and every waiting
+        one apply: the last type they set, else the unit's."""
+        type_ = self._reported_type()
+        for item in (self._current, *self._waiting):
+            if item is not None and "type" in item.fields:
+                type_ = item.fields["type"]
+        return type_
+
     # Worker
 
     async def _work(self) -> None:
@@ -154,6 +235,13 @@ class CommandQueue:
             while not self._waiting:
                 self._wakeup.clear()
                 await self._wakeup.wait()
+            # Idle until now: let the posts sent with this one join it.
+            # Callers' deadlines keep counting, and stop() cancels the wait.
+            # Not for a post turning the system off: nothing merges with it.
+            first = self._waiting[0]
+            window = self._timings.merge_window
+            if window > 0 and first.kind is _Kind.POST and not _turns_off(first.fields):
+                await asyncio.sleep(window)
             while self._waiting:
                 await self._run_next()
 
@@ -182,7 +270,7 @@ class CommandQueue:
         try:
             async with asyncio.timeout_at(item.deadline):
                 if item.kind is _Kind.POST:
-                    await self._attempts(item.fields, verify=True)
+                    await self._run_post(item)
                 elif item.kind is _Kind.RAW:
                     await self._attempts(item.fields, verify=False)
                 else:
@@ -192,6 +280,18 @@ class CommandQueue:
                 CommandFailure.TIMEOUT,
                 f"Not confirmed within {self._timings.command_deadline}s",
             ) from None
+
+    async def _run_post(self, item: _Item) -> None:
+        await self._channel.wait_live()
+        current = self._zone_info()
+        if current is not None and all(
+            commands.same_field(name, current.field(name), value)
+            for name, value in item.fields.items()
+        ):
+            # Nothing to change: sending it would only cost a confirmation.
+            _LOGGER.debug("Command changes nothing, not sent: %s", item.fields)
+            return
+        await self._attempts(dict(item.fields), verify=True)
 
     async def _attempts(self, fields: dict[str, str] | None, *, verify: bool) -> None:
         """Send `fields` (or ask for zone info if None) until confirmed.

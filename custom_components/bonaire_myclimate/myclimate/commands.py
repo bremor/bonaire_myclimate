@@ -205,7 +205,8 @@ def zone_off(zone: ZoneInfo, zone_id: str) -> dict[str, str]:
     return {"zoneList": join_zones(remaining)}
 
 
-def _same(name: str, reported: str | None, wanted: str | None) -> bool:
+def same_field(name: str, reported: str | None, wanted: str | None) -> bool:
+    """Whether two values of a field match; zone lists in any order."""
     if name == "zoneList" and reported is not None and wanted is not None:
         return set(reported.split(",")) == set(wanted.split(","))
     return reported == wanted
@@ -223,9 +224,9 @@ def confirm(fields: Mapping[str, str], before: ZoneInfo, after: ZoneInfo) -> Non
     not_applied: dict[str, tuple[str | None, str]] = {}
     for name, wanted in fields.items():
         value = after.field(name)
-        if _same(name, value, wanted):
+        if same_field(name, value, wanted):
             continue
-        if _same(name, value, before.field(name)):
+        if same_field(name, value, before.field(name)):
             not_applied[name] = (value, wanted)
         else:
             _LOGGER.debug(

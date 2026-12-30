@@ -19,6 +19,9 @@ class Timings:
     # session); one that could not be sent does not count.
     command_attempts: int = 3
     command_deadline: float = 30.0
+    # A command reaching an idle queue waits this long, so the ones sent
+    # with it (a scene, an automation) go out with it as one post.
+    merge_window: float = 0.2
     # A live session with no request for this long gets a zone info
     # request: the unit stops serving a session left idle for about 4
     # minutes (see docs/protocol.md).
