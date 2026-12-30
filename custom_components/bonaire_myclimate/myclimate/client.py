@@ -33,12 +33,13 @@ _MASK = "***"
 class MyClimateState:
     """What is known about the unit.
 
-    `reconnect_failures` counts failed attempts to reconnect in a row. A
-    session lost before it has lasted `Timings.stable_after` counts as a
-    failed attempt; the count resets only once a session has lasted that
-    long. `pending` holds the requested fields of the commands not
-    yet finished (later values win), to show over `zone_info` until the
-    unit confirms or refuses them.
+    `reconnect_failures` counts failed attempts to reconnect in a row, and
+    `failing_since` is when the first of them started (`time.monotonic()`),
+    or None. A session lost before it has lasted `Timings.stable_after`
+    counts as a failed attempt; both reset only once a session has lasted
+    that long. `pending` holds the requested fields of the commands not yet
+    finished (later values win), to show over `zone_info` until the unit
+    confirms or refuses them.
     """
 
     installation: Installation | None = None
@@ -46,6 +47,7 @@ class MyClimateState:
     discovery: DiscoveryReply | None = None
     connected: bool = False
     reconnect_failures: int = 0
+    failing_since: float | None = None
     pending: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
@@ -180,6 +182,7 @@ class MyClimateClient:
             discovery=session.discovery,
             connected=session.connected,
             reconnect_failures=session.reconnect_failures,
+            failing_since=session.failing_since,
         )
 
     def _pending_changed(self, pending: Mapping[str, str]) -> None:

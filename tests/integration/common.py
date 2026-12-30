@@ -55,7 +55,7 @@ FAST = Timings(
 )
 
 # Unavailable after two failed reconnects, so the tests wait for fewer.
-THRESHOLDS = Thresholds(unavailable_after_attempts=2)
+THRESHOLDS = Thresholds(unavailable_after_attempts=2, repair_after=1.0)
 
 
 def sim_client_factory(

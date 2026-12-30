@@ -119,6 +119,14 @@ connections on port 10003** (the unit's connection). Firewalls and VLANs
 between the two must allow this, and in Docker Home Assistant needs host
 networking. Also check that no other app is connected to the unit.
 
+### "Bonaire MyClimate cannot reach the unit"
+
+This notice appears under **Settings > Repairs** once the unit has not
+answered for about five minutes. Close any other app connected to the
+unit; if that does not help, switch the unit off at the wall for a few
+seconds to restart its Wi-Fi module. The notice clears by itself once the
+connection has held for about 30 seconds.
+
 ### Reporting a problem
 
 Attach a debug log. Add this to `configuration.yaml`, restart Home
