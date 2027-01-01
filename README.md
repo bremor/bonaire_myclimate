@@ -65,7 +65,8 @@ or later; on an older release, delete the integration and add it again.
 
 - `climate.bonaire_myclimate`: the whole system. Its presets are the
   combinations of your zones, such as `1,2`; its fan modes are `econ`,
-  `thermo` and `boost` for heat, and otherwise the fan speeds.
+  `thermo` and `boost` for heat, and otherwise the fan speeds. While the
+  system is off, none of them is selected.
 - `switch.bonaire_myclimate_zone_<n>`: one per zone, named after the zone
   on the unit. A zone renamed on the unit shows after a reload. An
   appliance with a single zone has no switch, unless `Common` is listed

@@ -20,6 +20,7 @@ from homeassistant.components.climate.const import (
     HVACMode,
 )
 from homeassistant.components.climate.const import DOMAIN as CLIMATE_DOMAIN
+from homeassistant.components.climate.reproduce_state import async_reproduce_states
 from homeassistant.const import (
     ATTR_ENTITY_ID,
     ATTR_SUPPORTED_FEATURES,
@@ -119,7 +120,11 @@ async def test_zone_preset_while_off_refused(
     unit: SimulatedUnit,
 ) -> None:
     await external(hass, unit, system="off")
-    assert climate(hass).attributes[ATTR_PRESET_MODE] == "1,2"
+    state = climate(hass)
+    assert state.attributes[ATTR_PRESET_MODES] == ["1", "2", "1,2"]
+    assert state.attributes[ATTR_PRESET_MODE] is None
+    assert state.attributes[ATTR_FAN_MODES] == ["econ", "thermo", "boost"]
+    assert state.attributes[ATTR_FAN_MODE] is None
 
     with pytest.raises(ServiceValidationError) as raised:
         await call(hass, SERVICE_SET_PRESET_MODE, preset_mode="1")
@@ -142,6 +147,28 @@ async def test_turn_off_and_on(
 
     assert climate(hass).state == HVACMode.HEAT
     assert unit.posts[-1] == {"system": "on"}
+
+
+async def test_a_scene_saved_while_off_only_turns_off(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    await call(hass, SERVICE_TURN_OFF)
+    off = climate(hass)
+    # Older Home Assistant releases also set the empty temperature, and fail.
+    saved = State(
+        off.entity_id,
+        off.state,
+        {k: v for k, v in off.attributes.items() if k != ATTR_TEMPERATURE},
+    )
+    await call(hass, SERVICE_TURN_ON)
+    unit.posts.clear()
+
+    await async_reproduce_states(hass, [saved])
+
+    assert climate(hass).state == HVACMode.OFF
+    assert unit.posts == [{"system": "off"}]
 
 
 @pytest.mark.parametrize("unit_options", [{"zone_info": "zoneinfo_cool.xml"}])

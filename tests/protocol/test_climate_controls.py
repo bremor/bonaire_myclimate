@@ -112,6 +112,13 @@ class TestClimateControls(unittest.TestCase):
                 self.assertEqual(climate_controls.fan_modes(reported(name)), modes)
                 self.assertEqual(climate_controls.fan_mode(reported(name)), shown)
 
+    def test_off_offers_presets_and_fan_modes_but_selects_none(self):
+        off = reported("zoneinfo_off")
+        self.assertEqual(climate_controls.zone_presets(TWO, off), ["1", "2", "1,2"])
+        self.assertIsNone(climate_controls.zone_preset(TWO, off))
+        self.assertEqual(climate_controls.fan_modes(off), ["econ", "thermo", "boost"])
+        self.assertIsNone(climate_controls.fan_mode(off))
+
     def test_unknown_mode_or_type_shows_no_fan_mode(self):
         self.assertIsNone(
             climate_controls.fan_mode(reported("zoneinfo_heat", mode="turbo"))

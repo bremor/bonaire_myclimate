@@ -3,6 +3,9 @@
 Zones are presets, one per combination (`1`, `2`, `1,2`). Heat and cool
 modes are fan modes, and so are evap's fan speeds, where 8 is boost. Evap
 also offers speed 0; what a unit does with it is not known.
+
+While off the presets and fan modes are offered, ready for turning on, but
+none is selected: a scene saved then would otherwise set them, which fails.
 """
 
 from . import commands
@@ -23,12 +26,17 @@ def _zones(installation: Installation | None, zone: ZoneInfo) -> tuple[str, ...]
     return installation.zones.get(zone.type, ())
 
 
-def zone_preset(installation: Installation | None, zone: ZoneInfo) -> str | None:
-    """The zones that are on, in the order the installation lists them."""
+def _reported_preset(installation: Installation | None, zone: ZoneInfo) -> str | None:
+    """The reported zones, in the order the installation lists them."""
     listed = _zones(installation, zone)
     order = [zone_id for zone_id in listed if zone_id in zone.zone_list]
     order += [zone_id for zone_id in zone.zone_list if zone_id not in listed]
     return ",".join(order) or None
+
+
+def zone_preset(installation: Installation | None, zone: ZoneInfo) -> str | None:
+    """The zones that are on: none while off."""
+    return _reported_preset(installation, zone) if zone.is_on else None
 
 
 def zone_presets(installation: Installation | None, zone: ZoneInfo) -> list[str]:
@@ -38,7 +46,7 @@ def zone_presets(installation: Installation | None, zone: ZoneInfo) -> list[str]
         ",".join(zone_id for index, zone_id in enumerate(zones) if chosen & 1 << index)
         for chosen in range(1, 1 << len(zones))
     ]
-    current = zone_preset(installation, zone)
+    current = _reported_preset(installation, zone)
     if current is not None and current not in presets:
         presets.append(current)
     return presets
@@ -74,6 +82,8 @@ def fan_modes(zone: ZoneInfo) -> list[str]:
 
 
 def fan_mode(zone: ZoneInfo) -> str | None:
+    if not zone.is_on:
+        return None
     if zone.mode == "fan" or zone.type == ApplianceType.EVAP:
         return zone.fan_speed
     return zone.mode if zone.mode in fan_modes(zone) else None
