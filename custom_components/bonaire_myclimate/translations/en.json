@@ -56,6 +56,17 @@
     }
   },
   "issues": {
+    "controls_changed": {
+      "title": "Bonaire MyClimate: climate controls have changed",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Climate controls have changed",
+            "description": "`econ`, `thermo`, `boost` and `manual` are now set with the **swing mode** (shown as \"Operation\"), not the fan mode.\n\nThe **fan mode** (shown as \"Level\") is now only a number from 1 to 8. In evaporative cooling, it no longer switches to `manual` or `boost`, so set the swing mode first.\n\nSetting the **zones** or the **temperature** while the system is off now gives an error, which stops an automation.\n\nPlease update any automations, scripts, scenes or dashboards that use these. See [Upgrading from 1.4]({readme}) in the README for details.\n\nSelect Submit to dismiss this notice."
+          }
+        }
+      }
+    },
     "port_in_use": {
       "title": "Bonaire MyClimate cannot use TCP port {port}",
       "description": "TCP port {port} is in use, so the MyClimate unit cannot connect back. Another integration, or another Home Assistant on the same host, is using it. This notice clears within 30 seconds of the port coming free."

@@ -288,6 +288,37 @@ control:
       name: Everywhere
 ```
 
+## Upgrading from 1.4
+
+Automations, scripts and scenes may need changing.
+
+**The unit's own modes are now the swing mode**, which Home Assistant shows
+as "Operation", instead of the fan mode:
+
+| | In 1.4 | Now |
+| --- | --- | --- |
+| Heating | Fan mode `econ`, `thermo` or `boost` | Swing mode `econ`, `thermo` or `boost` |
+| Refrigerated cooling | Fan mode `thermo` | Swing mode `thermo` |
+| Evaporative cooling | Fan mode `1` to `7` | Swing mode `manual`, then fan mode `1` to `8` |
+| Evaporative cooling | Fan mode `8` | Swing mode `boost` |
+
+Evaporative fan mode `0` is gone. Zones and **Fan only** are set as before.
+
+**Zones and the temperature cannot be set while the system is off.** This
+now gives an error, which stops an automation. Turn the system on first, or
+do it all in one step:
+
+```yaml
+action: bonaire_myclimate.set_climate
+data:
+  system: heat
+  mode: econ
+  temperature: 21
+  zones: ["1", "2"]
+```
+
+**Save your scenes again**, including those saved while the system was off.
+
 ## Troubleshooting
 
 ### Setup finds no unit

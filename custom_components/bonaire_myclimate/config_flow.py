@@ -78,6 +78,9 @@ class BonaireConfigFlow(ConfigFlow, domain=DOMAIN):
     """
 
     VERSION = 1
+    # 2: made after the unit's modes stopped being fan modes, so without the
+    # notice about it (__init__.py).
+    MINOR_VERSION = 2
 
     async def async_step_user(
         self,
