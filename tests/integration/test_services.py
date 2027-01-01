@@ -1,4 +1,4 @@
-"""The integration's actions: send_raw_command and set_zones."""
+"""The integration's actions: send_raw_command, set_zones and set_climate."""
 
 from dataclasses import replace
 
@@ -14,6 +14,7 @@ from tests.integration.common import external, set_up, until
 from tests.sim.unit import SimulatedUnit
 
 SERVICE = "send_raw_command"
+SET_CLIMATE = "set_climate"
 SET_ZONES = "set_zones"
 ZONE_1 = "switch.bonaire_myclimate_zone_1"
 ZONE_2 = "switch.bonaire_myclimate_zone_2"
@@ -165,6 +166,7 @@ async def test_service_registered_once(
 
     assert sorted(hass.services.async_services_for_domain(DOMAIN)) == [
         SERVICE,
+        SET_CLIMATE,
         SET_ZONES,
     ]
     assert hass.services.async_services_for_domain(DOMAIN)[SERVICE] is registered
@@ -329,4 +331,99 @@ async def test_set_zones_before_the_unit_reports(
         await set_zones(hass, ["1"])
 
     assert raised.value.translation_key == "not_ready"
+    assert unit.posts == []
+
+
+async def set_climate(hass: HomeAssistant, **data: object) -> None:
+    await hass.services.async_call(DOMAIN, SET_CLIMATE, data, blocking=True)
+
+
+async def test_set_climate_switches_with_its_settings_and_zones(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+) -> None:
+    await external(hass, unit, system="off")
+    unit.posts.clear()
+
+    # Numbers as the action editor and templates give them.
+    await set_climate(hass, system="cool", mode="thermo", temperature=24.0, zones=[2])
+    await hass.async_block_till_done()
+
+    assert unit.posts == [
+        {
+            "system": "on",
+            "type": "cool",
+            "mode": "thermo",
+            "setPoint": "24",
+            "zoneList": "2",
+        }
+    ]
+    assert zones_shown(hass) == ("off", "on")
+    state = hass.states.get("climate.bonaire_myclimate")
+    assert state.state == "cool"
+    assert state.attributes["temperature"] == 24
+
+    # Heat kept its own zones.
+    await set_climate(hass, system="heat", mode="fan", fan_speed="3")
+    await hass.async_block_till_done()
+
+    assert unit.posts[-1] == {
+        "system": "on",
+        "type": "heat",
+        "mode": "fan",
+        "fanSpeed": "3",
+    }
+    assert zones_shown(hass) == ("on", "on")
+
+
+@pytest.mark.parametrize(
+    ("data", "key"),
+    [
+        ({"system": "evap", "mode": "manual"}, "unsupported"),
+        ({"system": "heat", "mode": "program"}, "mode_unavailable"),
+        ({"system": "heat", "mode": "thermo", "level": 3}, "setting_not_in_mode"),
+        ({"system": "heat", "mode": "fan", "fan_speed": 9}, "out_of_range"),
+        ({"system": "heat", "mode": "fan", "zones": ["3"]}, "zone_unavailable"),
+    ],
+)
+async def test_set_climate_refused(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+    data: dict[str, object],
+    key: str,
+) -> None:
+    unit.posts.clear()
+
+    with pytest.raises(ServiceValidationError) as raised:
+        await set_climate(hass, **data)
+
+    assert raised.value.translation_domain == DOMAIN
+    assert raised.value.translation_key == key
+    assert unit.posts == []
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"system": "heat"},
+        {"system": "gas", "mode": "thermo"},
+        {"system": "heat", "mode": "thermo", "temperature": 21.5},
+        {"system": "heat", "mode": "fan", "fan_speed": "fast"},
+        {"system": "heat", "mode": "fan", "fan_speed": None},
+        {"system": "heat", "mode": "thermo", "zones": None},
+    ],
+)
+async def test_set_climate_invalid_data(
+    hass: HomeAssistant,
+    loaded_entry: MockConfigEntry,
+    unit: SimulatedUnit,
+    data: dict[str, object],
+) -> None:
+    unit.posts.clear()
+
+    with pytest.raises(vol.Invalid):
+        await set_climate(hass, **data)
+
     assert unit.posts == []

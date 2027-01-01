@@ -17,7 +17,9 @@ class InvalidCommandReason(StrEnum):
 
     INVALID_KEY = "invalid_key"
     LAST_ZONE = "last_zone"
+    MODE_UNAVAILABLE = "mode_unavailable"
     OUT_OF_RANGE = "out_of_range"
+    SETTING_NOT_IN_MODE = "setting_not_in_mode"
     SYSTEM_OFF = "system_off"
     TEMPERATURE_NEEDS_MODE = "temperature_needs_mode"
     TEMPERATURE_NOT_SETTABLE = "temperature_not_settable"

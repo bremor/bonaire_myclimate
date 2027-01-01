@@ -10,6 +10,9 @@
     }
   },
   "services": {
+    "set_climate": {
+      "service": "mdi:hvac"
+    },
     "set_zones": {
       "service": "mdi:home-switch"
     },

@@ -86,6 +86,33 @@ replaced Wi-Fi module just works.
 
 ## Services
 
+### `bonaire_myclimate.set_climate`
+
+Turns the system on in the mode you give, from any state, as one change.
+Settings left out stay as the unit last had them for that system.
+
+```yaml
+action: bonaire_myclimate.set_climate
+data:
+  system: heat
+  mode: thermo
+  temperature: 21
+  zones: ["2"]
+```
+
+| `system` | `mode` | Can also set |
+| --- | --- | --- |
+| `heat` | `econ`, `thermo`, `boost` | `temperature` |
+| `cool` (refrigerated) | `thermo` | `temperature` |
+| `evap` (evaporative) | `manual` | `fan_speed` |
+| `evap` | `boost` | |
+| `evap` | `thermo` | `level` |
+| any | `fan` | `fan_speed` |
+
+`temperature` is in whole degrees Celsius, `fan_speed` and `level` go from
+1 to 8, and `zones` works in every mode, as for `set_zones`. Each system
+keeps its own zones, so these are only for the one you name.
+
 ### `bonaire_myclimate.set_zones`
 
 Turns on exactly the given zones and turns the others off, as one change.
@@ -102,6 +129,9 @@ data:
 
 `Common` is not given: it is always on, so `zones: []` turns every other
 zone off. On a system without `Common`, at least one zone must stay on.
+
+Heating and cooling each keep their own zones, and `set_zones` changes those
+of the one in use. To switch and change zones together, use `set_climate`.
 
 ### `bonaire_myclimate.send_raw_command`
 
