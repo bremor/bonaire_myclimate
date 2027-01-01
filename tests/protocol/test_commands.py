@@ -215,9 +215,13 @@ class TestCommands(unittest.TestCase):
 
     def test_evap_presets(self):
         evap = zone(ApplianceType.EVAP, "manual")
-        for mode in ("manual", "boost", "thermo"):
+        for mode in ("manual", "thermo"):
             with self.subTest(mode=mode):
                 self.assertEqual(commands.preset(evap, mode), {"mode": mode})
+        # Boost is full speed.
+        self.assertEqual(
+            commands.preset(evap, "boost"), {"mode": "boost", "fanSpeed": "8"}
+        )
         with self.assertRaises(InvalidCommandError) as ctx:
             commands.preset(evap, "comfort")
         self.assertEqual(ctx.exception.reason, InvalidCommandReason.UNSUPPORTED)

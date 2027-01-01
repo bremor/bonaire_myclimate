@@ -13,8 +13,8 @@ protocol as far as it is known is in [docs/protocol.md](docs/protocol.md).
 ## What it does
 
 - One climate entity for the whole system: on/off, heat, cool and fan only,
-  the target temperature, zones as presets, and heat modes and fan speeds as
-  fan modes.
+  the target temperature, the zones, the unit's own modes such as `econ`, and
+  the fan speed.
 - One switch per zone, named after the zones on the unit.
 - Whether Home Assistant can reach the unit.
 - Only the modes your unit has, detected from its installation.
@@ -63,10 +63,19 @@ or later; on an older release, delete the integration and add it again.
 
 ## Entities
 
-- `climate.bonaire_myclimate`: the whole system. Its presets are the
-  combinations of your zones, such as `1,2`; its fan modes are `econ`,
-  `thermo` and `boost` for heat, and otherwise the fan speeds. While the
-  system is off, none of them is selected.
+- `climate.bonaire_myclimate`: the whole system. Besides the temperature it
+  has three lists. They have their own labels in Home Assistant, but
+  automations know them as the preset, swing and fan mode:
+
+  | Label | In automations | Values |
+  | --- | --- | --- |
+  | Zones | `preset_mode` | The combinations of your zones, such as `1,2` |
+  | Operation | `swing_mode` | Heating: `econ`, `thermo`, `boost`. Cooling: `thermo`. Evaporative: `manual`, `boost`, `thermo` |
+  | Level | `fan_mode` | `1` to `8` |
+
+  "Level" is the comfort level in evaporative `thermo`, and otherwise the
+  fan speed. A list the mode does not have is hidden, and nothing is
+  selected while the system is off.
 - `switch.bonaire_myclimate_zone_<n>`: one per zone, named after the zone
   on the unit. A zone renamed on the unit shows after a reload. An
   appliance with a single zone has no switch, unless `Common` is listed

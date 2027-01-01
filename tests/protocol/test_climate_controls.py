@@ -1,4 +1,4 @@
-"""The climate entity's presets and fan modes."""
+"""The climate entity's zones, operations and levels."""
 
 import unittest
 
@@ -92,72 +92,128 @@ class TestClimateControls(unittest.TestCase):
             "1",
         )
 
-    def test_modes_are_fan_modes(self):
-        speeds = [str(speed) for speed in range(1, 9)]
-        evap_speeds = ["0", *speeds]
+    def test_operations_are_the_modes_to_choose_from(self):
+        evap = ["manual", "boost", "thermo"]
         heat = ["econ", "thermo", "boost"]
         cases = {
             "zoneinfo_heat": (heat, "thermo"),
             "zoneinfo_heat_econ": (heat, "econ"),
             "zoneinfo_heat_program": ([*heat, "program"], "program"),
-            "zoneinfo_heat_fan": (speeds, "4"),
+            "zoneinfo_heat_fan": ([], None),
             "zoneinfo_cool": (["thermo"], "thermo"),
-            "zoneinfo_evap_fan": (speeds, "2"),
-            "zoneinfo_evap_boost": (evap_speeds, "8"),
-            # Thermo reports no fan speed.
-            "zoneinfo_evap_thermo": (evap_speeds, None),
+            "zoneinfo_evap_fan": ([], None),
+            "zoneinfo_evap_manual": (evap, "manual"),
+            "zoneinfo_evap_boost": (evap, "boost"),
+            "zoneinfo_evap_thermo": (evap, "thermo"),
         }
         for name, (modes, shown) in cases.items():
             with self.subTest(name):
-                self.assertEqual(climate_controls.fan_modes(reported(name)), modes)
-                self.assertEqual(climate_controls.fan_mode(reported(name)), shown)
+                self.assertEqual(climate_controls.operations(reported(name)), modes)
+                self.assertEqual(climate_controls.operation(reported(name)), shown)
 
-    def test_off_offers_presets_and_fan_modes_but_selects_none(self):
-        off = reported("zoneinfo_off")
-        self.assertEqual(climate_controls.zone_presets(TWO, off), ["1", "2", "1,2"])
-        self.assertIsNone(climate_controls.zone_preset(TWO, off))
-        self.assertEqual(climate_controls.fan_modes(off), ["econ", "thermo", "boost"])
-        self.assertIsNone(climate_controls.fan_mode(off))
+    def test_cool_can_leave_program(self):
+        program = reported("zoneinfo_cool", mode="program")
+        self.assertEqual(climate_controls.operations(program), ["thermo", "program"])
+        self.assertEqual(climate_controls.operation(program), "program")
+        self.assertEqual(
+            climate_controls.set_operation(program, "thermo"), {"mode": "thermo"}
+        )
 
-    def test_unknown_mode_or_type_shows_no_fan_mode(self):
+    def test_unknown_mode_or_type_shows_no_operation(self):
         self.assertIsNone(
-            climate_controls.fan_mode(reported("zoneinfo_heat", mode="turbo"))
+            climate_controls.operation(reported("zoneinfo_heat", mode="turbo"))
         )
         ducted = reported("zoneinfo_heat", type="ducted", mode="thermo")
-        self.assertEqual(climate_controls.fan_modes(ducted), [])
-        self.assertIsNone(climate_controls.fan_mode(ducted))
+        self.assertEqual(climate_controls.operations(ducted), [])
+        self.assertIsNone(climate_controls.operation(ducted))
 
-    def test_choosing_a_fan_mode(self):
+    def test_choosing_an_operation(self):
         cases = [
             ("zoneinfo_heat", "econ", {"mode": "econ"}),
             ("zoneinfo_heat_program", "thermo", {"mode": "thermo"}),
-            ("zoneinfo_cool", "thermo", {"mode": "thermo"}),
-            ("zoneinfo_heat_fan", "8", {"fanSpeed": "8"}),
-            ("zoneinfo_evap_fan", "8", {"fanSpeed": "8"}),
-            ("zoneinfo_evap_boost", "3", {"fanSpeed": "3", "mode": "manual"}),
-            ("zoneinfo_evap_thermo", "3", {"fanSpeed": "3", "mode": "manual"}),
-            ("zoneinfo_evap_manual", "8", {"fanSpeed": "8", "mode": "boost"}),
-            ("zoneinfo_evap_manual", "0", {"fanSpeed": "0", "mode": "manual"}),
+            ("zoneinfo_evap_boost", "manual", {"mode": "manual"}),
+            ("zoneinfo_evap_manual", "thermo", {"mode": "thermo"}),
+            ("zoneinfo_evap_thermo", "boost", {"mode": "boost", "fanSpeed": "8"}),
         ]
         for name, value, fields in cases:
             with self.subTest(name, value=value):
                 self.assertEqual(
-                    climate_controls.set_fan_mode(reported(name), value), fields
+                    climate_controls.set_operation(reported(name), value), fields
                 )
 
-    def test_fan_mode_refused(self):
-        unsupported = InvalidCommandReason.UNSUPPORTED
-        out_of_range = InvalidCommandReason.OUT_OF_RANGE
-        for name, value, reason in (
-            ("zoneinfo_heat", "program", unsupported),
-            ("zoneinfo_heat", "3", unsupported),
-            ("zoneinfo_cool", "econ", unsupported),
-            ("zoneinfo_heat_fan", "0", out_of_range),
-            ("zoneinfo_evap_fan", "0", out_of_range),
-            ("zoneinfo_evap_manual", "9", out_of_range),
-            ("zoneinfo_evap_manual", "thermo", out_of_range),
+    def test_operation_refused(self):
+        for name, value in (
+            ("zoneinfo_heat", "program"),
+            ("zoneinfo_heat", "3"),
+            ("zoneinfo_cool", "econ"),
+            ("zoneinfo_heat_fan", "econ"),
+            ("zoneinfo_evap_thermo", "econ"),
         ):
             with self.subTest(name, value=value):
                 self.assert_refused(
-                    reason, climate_controls.set_fan_mode, reported(name), value
+                    InvalidCommandReason.UNSUPPORTED,
+                    climate_controls.set_operation,
+                    reported(name),
+                    value,
+                )
+
+    def test_level_is_the_fan_speed_or_the_comfort_level(self):
+        offered = [str(level) for level in range(1, 9)]
+        cases = {
+            "zoneinfo_heat_fan": (offered, "4"),
+            "zoneinfo_evap_fan": (offered, "2"),
+            "zoneinfo_evap_manual": (offered, "2"),
+            "zoneinfo_evap_thermo": (offered, "1"),
+            "zoneinfo_evap_boost": ([], None),
+            "zoneinfo_heat": ([], None),
+            "zoneinfo_cool": ([], None),
+        }
+        for name, (levels, shown) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(climate_controls.levels(reported(name)), levels)
+                self.assertEqual(climate_controls.level(reported(name)), shown)
+
+    def test_off_offers_zones_and_operations_but_selects_none(self):
+        off = reported("zoneinfo_off")
+        self.assertEqual(climate_controls.zone_presets(TWO, off), ["1", "2", "1,2"])
+        self.assertIsNone(climate_controls.zone_preset(TWO, off))
+        self.assertEqual(climate_controls.operations(off), ["econ", "thermo", "boost"])
+        self.assertIsNone(climate_controls.operation(off))
+
+    def test_level_shown_only_when_known_and_on(self):
+        odd = reported("zoneinfo_evap_thermo", setPoint="236")
+        self.assertIsNone(climate_controls.level(odd))
+        for name in ("zoneinfo_evap_manual", "zoneinfo_heat_fan"):
+            with self.subTest(name):
+                off = reported(name, system="off")
+                self.assertEqual(climate_controls.levels(off), [])
+                self.assertIsNone(climate_controls.level(off))
+
+    def test_choosing_a_level(self):
+        self.assertEqual(
+            climate_controls.set_level(reported("zoneinfo_evap_manual"), "8"),
+            {"fanSpeed": "8"},
+        )
+        self.assertEqual(
+            climate_controls.set_level(reported("zoneinfo_heat_fan"), "8"),
+            {"fanSpeed": "8"},
+        )
+        self.assertEqual(
+            climate_controls.set_level(reported("zoneinfo_evap_thermo"), "5"),
+            {"setPoint": "5", "mode": "thermo"},
+        )
+
+    def test_level_refused(self):
+        unsupported = InvalidCommandReason.UNSUPPORTED
+        out_of_range = InvalidCommandReason.OUT_OF_RANGE
+        for name, value, reason in (
+            ("zoneinfo_evap_boost", "3", unsupported),
+            ("zoneinfo_evap_fan", "0", out_of_range),
+            ("zoneinfo_heat", "3", unsupported),
+            ("zoneinfo_evap_manual", "0", out_of_range),
+            ("zoneinfo_evap_thermo", "9", out_of_range),
+        ):
+            with self.subTest(name, value=value):
+                self.assert_refused(
+                    reason, climate_controls.set_level, reported(name), value
                 )

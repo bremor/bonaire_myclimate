@@ -93,6 +93,8 @@ class SimulatedUnit:
         self._remembered = self._seed_memory()
         # Heat's and cool's set points while in fan only, which has none.
         self.held_set_points: dict[str, str] = {}
+        # Evap's last fan speed and level, back with a mode that has one.
+        self._evap = {"fanSpeed": "2", "setPoint": "1"}
         self.discovery_datagrams: list[bytes] = []
         self.received: list[bytes] = []
         self.posts: list[dict[str, str]] = []
@@ -193,18 +195,18 @@ class SimulatedUnit:
     # -- posts ---------------------------------------------------------
 
     def _seed_memory(self) -> dict[str, dict[str, str]]:
-        """What each type starts with: thermostat mode, a sensible set point
-        (evap: a level) and all its zones."""
-        defaults = {"heat": "22", "cool": "24", "evap": "1"}
+        """What each type starts with: thermostat mode and a sensible set
+        point (evap: manual, without one) and all its zones."""
+        defaults = {"heat": "22", "cool": "24", "evap": None}
         memory: dict[str, dict[str, str]] = {}
         for appliance in ET.fromstring(self.installation.decode()).iter("appliance"):
             kind = appliance.findtext("type", "")
             if kind in defaults:
-                memory[kind] = {
-                    "mode": "thermo",
-                    "setPoint": defaults[kind],
-                    "zoneList": appliance.findtext("zoneList", ""),
-                }
+                set_point = defaults[kind]
+                memory[kind] = {"mode": "manual"}
+                if set_point is not None:
+                    memory[kind] = {"mode": "thermo", "setPoint": set_point}
+                memory[kind]["zoneList"] = appliance.findtext("zoneList", "")
         return memory
 
     def _switch_type(self, new: str) -> None:
@@ -216,6 +218,8 @@ class SimulatedUnit:
             }
         for key in _PER_TYPE:
             self.state.pop(key, None)
+        if current == "evap":
+            self.state.pop("fanSpeed", None)
         self.state.update(self._remembered.get(new, {}))
 
     def apply_post(self, fields: dict[str, str]) -> None:
@@ -225,6 +229,7 @@ class SimulatedUnit:
         those it sets itself. Zones set with a switch are the new type's,
         and do not turn the fan off.
         """
+        mode_before = self.state.get("mode")
         new_type = fields.get("type")
         switched = bool(new_type) and new_type != self.state.get("type")
         if new_type and switched:
@@ -234,6 +239,10 @@ class SimulatedUnit:
             if key != "zoneList":
                 self.state[key] = value
         self._settle_set_point(set_point)
+        if self.state.get("type") == "evap":
+            self._settle_evap(
+                left_boost=mode_before == "boost" and "fanSpeed" not in fields
+            )
         if "zoneList" not in fields or self.state.get("system") == "off":
             return
         current = _numbered(self.state.get("zoneList", ""))
@@ -243,6 +252,21 @@ class SimulatedUnit:
         if not switched and current and wanted and max(current) < min(wanted):
             self.fan_off_bug_triggered = True
         self.state["zoneList"] = fields["zoneList"]
+
+    def _settle_evap(self, *, left_boost: bool) -> None:
+        """Report only what evap's mode has: a level in thermo, else a fan
+        speed, which is 8 in boost."""
+        mode = self.state.get("mode")
+        if left_boost:
+            self.state.pop("fanSpeed", None)
+        has, lacks = "fanSpeed", "setPoint"
+        if mode == "thermo":
+            has, lacks = lacks, has
+        self.state.pop(lacks, None)
+        if mode == "boost":
+            self.state["fanSpeed"] = "8"
+        else:
+            self._evap[has] = self.state.setdefault(has, self._evap[has])
 
     def _settle_set_point(self, before: str | None) -> None:
         """Fan only has no set point: one sent with it is lost, and the one

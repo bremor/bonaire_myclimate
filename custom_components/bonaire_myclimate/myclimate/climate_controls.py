@@ -1,23 +1,14 @@
-"""The climate entity's presets and fan modes, as commands for the unit.
+"""The climate entity's zones, operations and levels, as commands for the unit.
 
-Zones are presets, one per combination (`1`, `2`, `1,2`). Heat and cool
-modes are fan modes, and so are evap's fan speeds, where 8 is boost. Evap
-also offers speed 0; what a unit does with it is not known.
-
-While off the presets and fan modes are offered, ready for turning on, but
-none is selected: a scene saved then would otherwise set them, which fails.
+They are its presets, swing modes and fan modes. While off the lists are
+offered but nothing is selected: a scene saved then would otherwise set the
+zones, which fails.
 """
 
 from . import commands
 from .const import FAN_SPEEDS
 from .errors import InvalidCommandError, InvalidCommandReason
 from .models import COMMON_ZONE, ApplianceType, Installation, ZoneInfo
-
-_MODES = {
-    ApplianceType.HEAT: ("econ", "thermo", "boost"),
-    ApplianceType.COOL: ("thermo",),
-}
-_EVAP_SPEEDS = ("0", *FAN_SPEEDS)
 
 
 def _zones(installation: Installation | None, zone: ZoneInfo) -> tuple[str, ...]:
@@ -69,33 +60,58 @@ def set_zone_preset(
     return {"zoneList": commands.join_zones(wanted)}
 
 
-def fan_modes(zone: ZoneInfo) -> list[str]:
-    if zone.mode == "fan":
-        return list(FAN_SPEEDS)
-    if zone.type == ApplianceType.EVAP:
-        return list(_EVAP_SPEEDS)
-    if not isinstance(zone.type, ApplianceType):
+def operations(zone: ZoneInfo) -> list[str]:
+    """The unit's modes, for the type in use: none in fan only."""
+    if zone.mode == "fan" or not isinstance(zone.type, ApplianceType):
         return []
-    modes = list(_MODES[zone.type])
-    # The unit's schedule: shown while the unit runs it, never set.
-    return [*modes, "program"] if zone.mode == "program" else modes
+    modes = list(commands.MODES[zone.type])
+    if zone.mode == "program":
+        # The unit's schedule: shown while the unit runs it, never set.
+        modes.append("program")
+    return modes
 
 
-def fan_mode(zone: ZoneInfo) -> str | None:
+def operation(zone: ZoneInfo) -> str | None:
+    return zone.mode if zone.is_on and zone.mode in operations(zone) else None
+
+
+def set_operation(zone: ZoneInfo, value: str) -> dict[str, str]:
+    if zone.mode == "fan":
+        raise InvalidCommandError(
+            InvalidCommandReason.UNSUPPORTED, "Fan only has no operations"
+        )
+    return commands.preset(zone, value)
+
+
+def _level_setting(zone: ZoneInfo) -> commands.Setting | None:
+    """What the level is in the mode in use; None where there is none."""
     if not zone.is_on:
         return None
-    if zone.mode == "fan" or zone.type == ApplianceType.EVAP:
-        return zone.fan_speed
-    return zone.mode if zone.mode in fan_modes(zone) else None
-
-
-def set_fan_mode(zone: ZoneInfo, value: str) -> dict[str, str]:
     if zone.mode == "fan":
-        return commands.fan_speed(zone, value)
-    if zone.type != ApplianceType.EVAP:
-        return commands.preset(zone, value)
-    if value not in _EVAP_SPEEDS:
+        return commands.Setting.FAN_SPEED
+    if zone.type != ApplianceType.EVAP or zone.mode is None:
+        return None
+    return commands.MODES[ApplianceType.EVAP].get(zone.mode)
+
+
+def levels(zone: ZoneInfo) -> list[str]:
+    return [] if _level_setting(zone) is None else list(FAN_SPEEDS)
+
+
+def level(zone: ZoneInfo) -> str | None:
+    setting = _level_setting(zone)
+    if setting is commands.Setting.LEVEL:
+        value = zone.field("setPoint")
+    elif setting is commands.Setting.FAN_SPEED:
+        value = zone.fan_speed
+    else:
+        return None
+    return value if value in FAN_SPEEDS else None
+
+
+def set_level(zone: ZoneInfo, value: str) -> dict[str, str]:
+    if _level_setting(zone) is None:
         raise InvalidCommandError(
-            InvalidCommandReason.OUT_OF_RANGE, f"Invalid fan speed {value!r}"
+            InvalidCommandReason.UNSUPPORTED, "This mode has no level"
         )
-    return {"fanSpeed": value, "mode": "boost" if value == "8" else "manual"}
+    return commands.fan_speed(zone, value)

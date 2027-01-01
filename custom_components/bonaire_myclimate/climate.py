@@ -1,7 +1,9 @@
 """Climate entity: the MyClimate system as the unit reports it.
 
 HVAC modes follow the appliances the installation lists. Presets are zone
-combinations, and fan modes are the heat modes or fan speeds:
+combinations, labelled as zones. Swing modes are the unit's modes, labelled
+as operations, and fan modes the fan speeds and levels. Scenes restore the
+swing mode before the fan mode, so a level goes to the mode it was saved in.
 `climate_controls` maps them. Requests show at once (the coordinator's
 pending overlay) until the unit confirms or refuses them.
 """
@@ -171,6 +173,8 @@ class BonaireClimate(BonaireEntity, ClimateEntity):
         self._attr_preset_mode = None
         self._attr_fan_modes = None
         self._attr_fan_mode = None
+        self._attr_swing_modes = None
+        self._attr_swing_mode = None
         features = _BASE_FEATURES
 
         zone = self.coordinator.data.zone
@@ -190,6 +194,8 @@ class BonaireClimate(BonaireEntity, ClimateEntity):
             features |= ClimateEntityFeature.FAN_MODE
         if self._attr_preset_modes:
             features |= ClimateEntityFeature.PRESET_MODE
+        if self._attr_swing_modes:
+            features |= ClimateEntityFeature.SWING_MODE
         self._attr_supported_features = features
 
     def _update_mode(self, zone: ZoneInfo) -> ClimateEntityFeature:
@@ -268,8 +274,10 @@ class BonaireClimate(BonaireEntity, ClimateEntity):
         installation = self.coordinator.data.state.installation
         self._attr_preset_modes = climate_controls.zone_presets(installation, zone)
         self._attr_preset_mode = climate_controls.zone_preset(installation, zone)
-        self._attr_fan_modes = climate_controls.fan_modes(zone)
-        self._attr_fan_mode = climate_controls.fan_mode(zone)
+        self._attr_swing_modes = climate_controls.operations(zone)
+        self._attr_swing_mode = climate_controls.operation(zone)
+        self._attr_fan_modes = climate_controls.levels(zone)
+        self._attr_fan_mode = climate_controls.level(zone)
 
     # Commands
 
@@ -329,8 +337,12 @@ class BonaireClimate(BonaireEntity, ClimateEntity):
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         zone = self._zone()
+        await self._send(functools.partial(climate_controls.set_level, zone, fan_mode))
+
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        zone = self._zone()
         await self._send(
-            functools.partial(climate_controls.set_fan_mode, zone, fan_mode)
+            functools.partial(climate_controls.set_operation, zone, swing_mode)
         )
 
     async def async_set_temperature(self, **kwargs: Any) -> None:

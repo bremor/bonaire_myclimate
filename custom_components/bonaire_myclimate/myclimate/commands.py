@@ -151,7 +151,16 @@ def preset(zone: ZoneInfo, mode: str) -> dict[str, str]:
             InvalidCommandReason.UNSUPPORTED,
             f"Mode {mode!r} cannot be chosen for {zone.type.value}",
         )
-    return {"mode": mode}
+    return _with_mode({}, zone.type, mode)
+
+
+def _with_mode(
+    fields: Mapping[str, str], appliance: ApplianceType, mode: str
+) -> dict[str, str]:
+    """`fields` with the mode, and evap boost's speed: always the highest."""
+    if appliance is ApplianceType.EVAP and mode == "boost":
+        return {**fields, "mode": mode, "fanSpeed": FAN_SPEEDS[-1]}
+    return {**fields, "mode": mode}
 
 
 def fan_speed(zone: ZoneInfo, speed: str) -> dict[str, str]:
@@ -319,10 +328,7 @@ def set_climate(
                 f"{appliance.value} {mode} takes no {setting.value}",
             )
 
-    fields = {"system": "on", "type": appliance.value, "mode": mode}
-    if appliance is ApplianceType.EVAP and mode == "boost":
-        # Boost is full speed.
-        fields["fanSpeed"] = FAN_SPEEDS[-1]
+    fields = _with_mode({"system": "on", "type": appliance.value}, appliance, mode)
     if set_point is not None:
         fields |= temperature(set_point)
     if speed is not None:

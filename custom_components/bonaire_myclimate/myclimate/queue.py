@@ -81,16 +81,19 @@ def _old_type_fields(
     return [name for name in PER_TYPE_FIELDS if name in earlier and name not in fields]
 
 
-def _old_mode_setting(earlier: Mapping[str, str], fields: Mapping[str, str]) -> bool:
+def _old_mode_setting(
+    earlier: Mapping[str, str], fields: Mapping[str, str], type_: str | None
+) -> bool:
     """Whether `earlier` has a setting that the mode `fields` asks for may lack.
 
-    A fan speed is its mode's own; a set point is shared by the modes of its
-    type, except fan only, which has none.
+    A fan speed and evap's level are their mode's own; a set point is shared
+    by the modes of its type, except fan only, which has none.
     """
     mode = fields.get("mode", earlier.get("mode"))
     if mode == earlier.get("mode"):
         return False
-    return "fanSpeed" in earlier or (mode == "fan" and "setPoint" in earlier)
+    own_set_point = type_ == "evap" or mode == "fan"
+    return "fanSpeed" in earlier or (own_set_point and "setPoint" in earlier)
 
 
 def _cuts_out(leaving: set[str], entering: set[str]) -> bool:
@@ -320,8 +323,9 @@ class CommandQueue:
                 or _turns_off(fields)
             ):
                 return None
-            if not _switches_type(fields, self._type_queued()):
-                return None if _old_mode_setting(last.fields, fields) else last
+            type_ = self._type_queued()
+            if not _switches_type(fields, type_):
+                return None if _old_mode_setting(last.fields, fields, type_) else last
             if not _OLD_TYPE_FIELDS.isdisjoint(last.fields):
                 return None
             if "mode" in last.fields:

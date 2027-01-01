@@ -119,8 +119,8 @@ cannot unload it then.
 - **A setting is combined with a later change only if it still means the
   same thing afterwards.** Each type keeps its own mode, set point and
   zones, so those set in heating go out before a switch to cooling. A set
-  point also goes out before fan only, which has none, and a fan speed
-  before another mode. Settings chosen after a switch go with
+  point also goes out before fan only, which has none, and a fan speed or
+  evap level before another mode. Settings chosen after a switch go with
   it. A waiting switch that sets only a mode is replaced by the next one, and
   nothing is combined with turning the system off.
 - **A type switch names the mode to come back to.** The unit would restore

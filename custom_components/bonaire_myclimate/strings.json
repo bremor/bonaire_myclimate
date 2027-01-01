@@ -34,6 +34,21 @@
     }
   },
   "entity": {
+    "climate": {
+      "bonaire": {
+        "state_attributes": {
+          "fan_mode": {
+            "name": "Level"
+          },
+          "preset_mode": {
+            "name": "Zones"
+          },
+          "swing_mode": {
+            "name": "Operation"
+          }
+        }
+      }
+    },
     "switch": {
       "zone": {
         "name": "{zone_name} zone"
