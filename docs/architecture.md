@@ -116,14 +116,13 @@ cannot unload it then.
   values win), so a scene or a burst of clicks is one post. Turning the
   system off, a raw command and a refresh never wait. A setting whose
   fields all match the latest zone info is not sent.
-- **A context change is never merged with settings meant for the previous
-  context.** Nothing merges with turning the system off, in either
-  direction: settings meant for while it is on go out while it is on. A
-  type switch does not absorb a waiting mode or set point, even one it sets
-  as well: those belong to the old type (the unit keeps them per type), so
-  they go first. It does replace a waiting switch without a set point: that
-  type was never started. Zones are shared by all types, so a zone change
-  may merge into a switch, and settings sent after a switch may too.
+- **A setting is combined with a later change only if it still means the
+  same thing afterwards.** Each type keeps its own mode, set point and
+  zones, so those set in heating go out before a switch to cooling. A set
+  point also goes out before fan only, which has none, and a fan speed
+  before another mode. Settings chosen after a switch go with
+  it. A waiting switch that sets only a mode is replaced by the next one, and
+  nothing is combined with turning the system off.
 - **A type switch names the mode to come back to.** The unit would restore
   the type's own last mode, which may be fan only. The client keeps the
   mode each type was last asked for or reported in, fan only aside, and the
@@ -132,15 +131,16 @@ cannot unload it then.
 - **Zones that swap entirely go through the union first** (both sets on,
   then the new one) when they go from lower-numbered zones to higher ones:
   the direction in which the unit turns the fan off. Zone ids that are not
-  numbers always go through the union, to be safe.
+  numbers always go through the union, to be safe. Zones sent with a type
+  switch go directly.
 - **Pending fields are shown until the command finishes**, so controls do
   not bounce back while it runs. A field changed elsewhere meanwhile stops
   being pending, so a change at the wall is never hidden.
   `ZoneInfo.with_fields` shows them over the reported zone info. During a
   type switch it shows no mode or set point the switch does not set, as
-  the new type's own are unknown until the unit reports them, and keeps
-  the zones as reported, which hold for every type, so a zone switch acts
-  on what is shown. Turning on shows no target temperature until the unit
-  reports it, unless one was sent: the set point reported while off is a
-  placeholder.
+  the new type's own are unknown until the unit reports them. The old
+  type's zones stay shown until then, less any the new type does not have,
+  so a zone switch acts on what is shown. Turning on shows no target
+  temperature until the unit reports it, unless one was sent: the set point
+  reported while off is a placeholder.
 - **The protocol package imports nothing from Home Assistant.**

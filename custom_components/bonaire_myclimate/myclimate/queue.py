@@ -25,6 +25,9 @@ from .timings import Timings
 _LOGGER = logging.getLogger(__name__)
 
 _EMPTY: Mapping[str, str] = MappingProxyType({})
+# Settings a waiting post has for its own type: a switch to another type
+# goes after them, never with them.
+_OLD_TYPE_FIELDS = frozenset({"setPoint", "fanSpeed", "zoneList"})
 
 
 class _Kind(enum.Enum):
@@ -63,10 +66,10 @@ def _turns_off(fields: Mapping[str, str]) -> bool:
 
 
 def _switches_type(fields: Mapping[str, str], type_now: str | None) -> bool:
-    """A new type: the unit restores that type's own mode and set point.
+    """A new type: the unit restores that type's own mode, set point and zones.
 
-    `type_now` is the type in effect before these fields. Its mode and set
-    point come back, except those these fields set.
+    `type_now` is the type in effect before these fields. The new type's own
+    values come back, except those these fields set.
     """
     return fields.get("type", type_now) != type_now
 
@@ -76,6 +79,18 @@ def _old_type_fields(
 ) -> list[str]:
     """Per-type fields in `earlier` that `fields`, a switch, does not set."""
     return [name for name in PER_TYPE_FIELDS if name in earlier and name not in fields]
+
+
+def _old_mode_setting(earlier: Mapping[str, str], fields: Mapping[str, str]) -> bool:
+    """Whether `earlier` has a setting that the mode `fields` asks for may lack.
+
+    A fan speed is its mode's own; a set point is shared by the modes of its
+    type, except fan only, which has none.
+    """
+    mode = fields.get("mode", earlier.get("mode"))
+    if mode == earlier.get("mode"):
+        return False
+    return "fanSpeed" in earlier or (mode == "fan" and "setPoint" in earlier)
 
 
 def _cuts_out(leaving: set[str], entering: set[str]) -> bool:
@@ -117,16 +132,16 @@ class CommandQueue:
     - A post that turns the system off never merges with another, before
       or after it: settings meant for while it is on are sent while it is
       on, and one failing does not fail the other's callers.
-    - A type switch does not merge into a waiting post that sets a mode or
-      set point, even one it sets as well: the unit keeps them per type, so
-      those are the old type's and go first. Only a waiting switch without
-      a set point is replaced, its mode with it: that type was never
-      started.
+    - A post that changes the type or mode merges into a waiting one only if
+      the waiting settings still mean the same afterwards; otherwise they go
+      first (docs/architecture.md). A waiting switch that sets only a mode is
+      replaced by the next switch.
     - A post whose fields all match the latest zone info is not sent: it
       would cost a confirmation and change nothing.
     - A zone change to a set sharing no zone with the current one goes
       through the union first when it is from lower-numbered zones to
-      higher ones, the swap on which the firmware turns the fan off. If
+      higher ones, the swap on which the firmware turns the fan off. Not
+      with a type switch: the new type's zones are not the ones on now. If
       someone else changes the zones on the way, theirs stand. Each try is
       planned from the latest zone info, so a try on a new session sees
       what changed while the last one was lost.
@@ -293,7 +308,7 @@ class CommandQueue:
         if kind is _Kind.POST:
             # The last waiting post, unless a raw command came after it;
             # never when either turns the system off, nor a type switch
-            # into a post with a mode or set point for the old type.
+            # into a post with settings for the old type.
             last = next(
                 (i for i in reversed(self._waiting) if i.kind is not _Kind.REFRESH),
                 None,
@@ -306,8 +321,8 @@ class CommandQueue:
             ):
                 return None
             if not _switches_type(fields, self._type_queued()):
-                return last
-            if "setPoint" in last.fields:
+                return None if _old_mode_setting(last.fields, fields) else last
+            if not _OLD_TYPE_FIELDS.isdisjoint(last.fields):
                 return None
             if "mode" in last.fields:
                 # A waiting switch is replaced, with the mode it names.
@@ -446,7 +461,11 @@ class CommandQueue:
         ):
             return None
         target = remaining.get("zoneList")
-        if current is not None and target is not None:
+        if (
+            current is not None
+            and target is not None
+            and not _switches_type(remaining, current.field("type"))
+        ):
             wanted = {zone for zone in target.split(",") if zone}
             now = set(current.zone_list)
             # Common is always on, in both, so it is no reason to skip the
@@ -529,9 +548,9 @@ class CommandQueue:
             type_now = pending.get("type") or self._reported_type()
             if _switches_type(item.fields, type_now):
                 # An earlier mode and set point were for the old type and
-                # are unknown until the unit reports. The zones stay as
-                # shown, so a zone change is built from the zones the user
-                # sees.
+                # are unknown until the unit reports. So are the new type's
+                # zones, but the old ones stay shown, so a zone change is
+                # built from the zones the user sees.
                 for name in _old_type_fields(pending, item.fields):
                     del pending[name]
             pending.update(

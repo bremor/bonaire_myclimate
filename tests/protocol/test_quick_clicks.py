@@ -141,7 +141,7 @@ class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
             state = client.state
             try:
                 # Built from what the user sees, as the entity does.
-                shown = state.zone_info.with_fields(state.pending)
+                shown = state.zone_info.with_fields(state.pending, INSTALLATION)
                 await client.send(ACTIONS[name](client, shown))
             except MyClimateError as error:
                 return str(error.reason)
@@ -165,12 +165,13 @@ class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
 
         remembered = {type_: dict(own) for type_, own in unit._remembered.items()}
         remembered[unit.state["type"]] = {
-            name: unit.state[name] for name in ("mode", "setPoint")
+            name: unit.state.get(name) for name in ("mode", "setPoint", "zoneList")
         }
         return {
             "state": dict(unit.state),
             "remembered": remembered,
             "results": results,
+            "held": dict(unit.held_set_points),
             "fan turned off": unit.fan_off_bug_triggered,
         }
 
@@ -199,6 +200,16 @@ class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
     async def test_heat_comes_back_in_a_mode_not_confirmed_yet(self):
         for mode in ("econ", "boost"):
             await self.check((mode, "cool", "heat"), "zoneinfo_heat.xml")
+
+    async def test_zones_go_to_the_system_they_were_chosen_in(self):
+        for start in ("zoneinfo_heat.xml", "zoneinfo_cool.xml"):
+            for names in (
+                ("zone 1", "cool", "zone 2"),
+                ("zone 1", "heat", "zone 2"),
+                ("cool", "zone 1", "heat"),
+                ("heat", "zone 1", "cool"),
+            ):
+                await self.check(names, start)
 
 
 if __name__ == "__main__":

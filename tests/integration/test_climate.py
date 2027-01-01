@@ -890,7 +890,7 @@ async def test_type_switch_keeps_the_zones_shown_until_confirmed(
 ) -> None:
     zone_1 = "switch.bonaire_myclimate_zone_1"
     zone_2 = "switch.bonaire_myclimate_zone_2"
-    # Heat in zone 1 only; the zone selection is shared, so cool has it too.
+    # Heat in zone 1 only; cool has its own zones, both on.
     await external(hass, unit, zoneList="1")
     unit.ack_script = [(50.0, "ok")]  # 0.5 s before the ack
 
@@ -899,7 +899,7 @@ async def test_type_switch_keeps_the_zones_shown_until_confirmed(
     )
     await until(lambda: climate(hass).state == HVACMode.COOL)
 
-    # Cool's set point is not known yet; the zones stay as reported.
+    # Cool's set point and zones are not known yet; heat's zones stay shown.
     assert not request.done()
     assert climate(hass).attributes.get(ATTR_TEMPERATURE) is None
     assert hass.states.get(zone_1).state == STATE_ON
@@ -909,7 +909,7 @@ async def test_type_switch_keeps_the_zones_shown_until_confirmed(
     await hass.async_block_till_done()
     assert climate(hass).attributes[ATTR_TEMPERATURE] == 24
     assert hass.states.get(zone_1).state == STATE_ON
-    assert hass.states.get(zone_2).state == STATE_OFF
+    assert hass.states.get(zone_2).state == STATE_ON
 
 
 async def test_report_without_a_mode_logged_once(

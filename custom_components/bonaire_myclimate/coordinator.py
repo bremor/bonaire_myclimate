@@ -136,7 +136,7 @@ class BonaireData:
         zone = state.zone_info
         if zone is None:
             return cls(state, None)
-        return cls(state, zone.with_fields(state.pending))
+        return cls(state, zone.with_fields(state.pending, state.installation))
 
 
 class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
