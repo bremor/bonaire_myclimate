@@ -1,10 +1,12 @@
 # Architecture
 
-The **protocol package**, `custom_components/bonaire_myclimate/myclimate`,
-talks to the unit and knows nothing about Home Assistant: it imports nothing
-from it, and its tests run on the standard library alone. The wire format
-and what the unit does are in [protocol.md](protocol.md); this page covers
-how the package uses them.
+Two layers. The **protocol package**,
+`custom_components/bonaire_myclimate/myclimate`, talks to the unit and knows
+nothing about Home Assistant: it imports nothing from it, and its tests run
+on the standard library alone. The **Home Assistant layer** (the other
+modules in `custom_components/bonaire_myclimate`) turns its state into
+entities and its methods into services. The wire format and what the unit
+does are in [protocol.md](protocol.md).
 
 ## Who owns what
 
@@ -16,6 +18,8 @@ how the package uses them.
 | `CommandQueue` | Which command runs next: merging, the merge window, the zone bridge, verification, deadlines, and the `pending` fields of commands not yet finished. |
 | `commands` | Builds and validates the fields of a command (pure functions). |
 | `messages`, `models` | Builds requests and parses the unit's messages. |
+| `BonaireCoordinator` | The client's state as Home Assistant data (`BonaireData`, with the pending fields applied), and availability after repeated failures. |
+| Entities | Show `BonaireData` and build commands through `commands`; they hold no connection state. |
 
 `Session` owns connection state, `CommandQueue` owns command state, and
 neither reads the other's: the queue sees the session only through the
@@ -42,8 +46,11 @@ channel and the latest zone info.
    reconnect, so a unit that keeps dropping the session shows as failing.
 7. **Backoff.** Each failed attempt counts. Attempts start at most every
    10 s for the first two minutes, then every 30 s, then every 60 s.
+   After three failures in a row the entities become unavailable; they
+   come back once a session is stable.
 
-The values are in `Timings`; tests scale them down.
+The values are in `Timings`, and the Home Assistant layer's own in the
+coordinator's `Thresholds`; tests scale both down.
 
 ## Rules not to break
 
@@ -81,10 +88,16 @@ The values are in `Timings`; tests scale them down.
 - **A context change is never merged with settings meant for the previous
   context.** Nothing merges with turning the system off, in either
   direction: settings meant for while it is on go out while it is on. A
-  type switch does not absorb a waiting mode or set point it does not set
-  itself: those belong to the old type (the unit keeps them per type), so
-  they go first. Zones are shared by all types, so a zone change may merge
-  into a switch, and settings sent after a switch may too.
+  type switch does not absorb a waiting mode or set point, even one it sets
+  as well: those belong to the old type (the unit keeps them per type), so
+  they go first. It does replace a waiting switch without a set point: that
+  type was never started. Zones are shared by all types, so a zone change
+  may merge into a switch, and settings sent after a switch may too.
+- **A type switch names the mode to come back to.** The unit would restore
+  the type's own last mode, which may be fan only. The client keeps the
+  mode each type was last asked for or reported in, fan only aside, and the
+  switch sends it; `thermo` (evap: `manual`) if none was seen yet. Leaving
+  fan only for the same type sends it too.
 - **Zones that swap entirely go through the union first** (both sets on,
   then the new one) when they go from lower-numbered zones to higher ones:
   the direction in which the unit turns the fan off. Zone ids that are not
@@ -92,4 +105,10 @@ The values are in `Timings`; tests scale them down.
 - **Pending fields are shown until the command finishes**, so controls do
   not bounce back while it runs. A field changed elsewhere meanwhile stops
   being pending, so a change at the wall is never hidden.
+  `ZoneInfo.with_fields` shows them over the reported zone info. During a
+  type switch it shows no mode or set point the switch does not set, as
+  the new type's own are unknown until the unit reports them, and keeps
+  the zones as reported, which hold for every type. Turning on shows no
+  target temperature until the unit reports it, unless one was sent: the
+  set point reported while off is a placeholder.
 - **The protocol package imports nothing from Home Assistant.**

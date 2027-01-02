@@ -1,160 +1,342 @@
-"""Platform for climate integration."""
-import voluptuous as vol
+"""Climate entity: the MyClimate system as the unit reports it.
 
-from homeassistant.components.climate import (
-    ClimateEntity,
+HVAC modes follow the appliances the installation lists. Presets are zone
+combinations, and fan modes are the heat modes or fan speeds:
+`climate_controls` maps them. Requests show at once (the coordinator's
+pending overlay) until the unit confirms or refuses them.
+"""
+
+import functools
+import logging
+import math
+from collections.abc import Callable, Mapping
+from typing import Any
+
+from homeassistant.components.climate import ClimateEntity
+from homeassistant.components.climate.const import (
+    ATTR_HVAC_MODE,
+    ClimateEntityFeature,
+    HVACMode,
 )
-from homeassistant.const import (
-    ATTR_TEMPERATURE, UnitOfTemperature,
+from homeassistant.const import ATTR_TEMPERATURE, PRECISION_WHOLE, UnitOfTemperature
+from homeassistant.core import HomeAssistant, callback
+
+from .compat import AddConfigEntryEntitiesCallback
+from .coordinator import BonaireConfigEntry, BonaireCoordinator
+from .entity import BonaireEntity, not_ready
+from .myclimate import (
+    ApplianceType,
+    Installation,
+    InvalidCommandError,
+    InvalidCommandReason,
+    ZoneInfo,
+    climate_controls,
+    commands,
 )
-from .const import (
-    DEVICE_MANUFACTURER, DEVICE_MODEL, DEVICE_NAME, DOMAIN,
-    MAX_TEMP, MIN_TEMP, PRECISION, TEMPERATURE_STEP,
-)
 
-async def async_setup_entry(hass, config_entry, async_add_devices):
-    """Add climate for passed config_entry in HA."""
-    hub = hass.data[DOMAIN][config_entry.entry_id]
+_LOGGER = logging.getLogger(__name__)
 
-    new_devices = []
-    new_devices.append(BonaireMyClimateClimate(hub))
+PARALLEL_UPDATES = 0
 
-    if new_devices:
-        async_add_devices(new_devices)
+_BASE_FEATURES = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+_NO_FEATURES = ClimateEntityFeature(0)
+
+# Home Assistant 2026.11 renamed these to `native_*`: writing the old
+# `_attr_*` names logs a deprecation there and stops working in 2027.11,
+# while older releases know only the old names. Chosen per name, once.
+# compat(2026.11): set the _attr_native_* names, drop _TEMPERATURE_ATTRS
+_TEMPERATURE_ATTRS = {
+    name: (
+        f"_attr_native_{name}"
+        if hasattr(ClimateEntity, f"native_{name}")
+        else f"_attr_{name}"
+    )
+    for name in ("current_temperature", "target_temperature", "temperature_unit")
+}
 
 
-class BonaireMyClimateClimate(ClimateEntity):
-    """Representation of a climate entity."""
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: BonaireConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    async_add_entities([BonaireClimate(entry.runtime_data)])
 
-    should_poll = False
 
-    def __init__(self, hub):
-        """Initialize the climate entity."""
-        self._hub = hub
+def _hvac_modes(installation: Installation | None) -> list[HVACMode]:
+    modes = [HVACMode.OFF]
+    if installation is None:
+        return modes
+    if installation.has(ApplianceType.HEAT):
+        modes.append(HVACMode.HEAT)
+    if installation.has(ApplianceType.COOL) or installation.has(ApplianceType.EVAP):
+        modes.append(HVACMode.COOL)
+    if any(installation.has(appliance) for appliance in ApplianceType):
+        modes.append(HVACMode.FAN_ONLY)
+    return modes
 
-    async def async_added_to_hass(self):
-        """Run when this Entity has been added to HA."""
-        self._hub.register_callback(self.async_write_ha_state)
 
-    async def async_will_remove_from_hass(self):
-        """Entity being removed from hass."""
-        self._hub.remove_callback(self.async_write_ha_state)
-        await self._hub.async_teardown()
+def _has_set_point(installation: Installation | None) -> bool:
+    """Heat and cool take a temperature; evap and fan only do not."""
+    return installation is not None and (
+        installation.has(ApplianceType.HEAT) or installation.has(ApplianceType.COOL)
+    )
 
-    @property
-    def unique_id(self):
-        """Return Unique ID string."""
-        return DEVICE_NAME
 
-    @property
-    def device_info(self):
-        """Information about this device."""
-        return {
-            "identifiers": {(DOMAIN, DEVICE_NAME)},
-            "name": DEVICE_NAME,
-            "model": DEVICE_MODEL,
-            "manufacturer": DEVICE_MANUFACTURER,
-        }
+def _whole_degrees(temperature: float, current: int | None) -> int:
+    """The whole degree a requested temperature stands for.
 
-    @property
-    def available(self) -> bool:
-        """Return True if device is available."""
-        return self._hub.available
+    The unit takes whole degrees. A half stays on the side of the `current`
+    set point, and goes up without one. Apple Home steps by half a degree:
+    half a step from the set point then changes nothing, so its dial is not
+    corrected while the user is still adjusting, and the next half step
+    sets the whole degree.
+    """
+    whole = math.floor(temperature)
+    if temperature - whole != 0.5:
+        return round(temperature)
+    if current is not None and current < temperature:
+        return whole
+    return whole + 1
 
-    @property
-    def current_temperature(self):
-        return self._hub.current_temperature
 
-    @property
-    def fan_mode(self):
-        """Return current fan mode"""
-        return self._hub.fan_mode
+def _unsupported_mode(hvac_mode: HVACMode) -> dict[str, str]:
+    raise InvalidCommandError(
+        InvalidCommandReason.UNSUPPORTED, f"HVAC mode {hvac_mode} is not supported"
+    )
 
-    @property
-    def fan_modes(self):
-        """Return the list of available fan modes."""
-        return self._hub.fan_modes
 
-    @property
-    def hvac_mode(self):
-        """Return current operation ie. heat, cool, idle."""
-        return self._hub.hvac_mode
+class BonaireClimate(BonaireEntity, ClimateEntity):
+    """The heating and cooling system."""
 
-    @property
-    def hvac_modes(self):
-        """Return the list of available operation modes."""
-        return self._hub.hvac_modes
+    _attr_name = None
+    _attr_translation_key = "bonaire"
+    _attr_min_temp = commands.TEMPERATURE_MIN
+    _attr_max_temp = commands.TEMPERATURE_MAX
+    _attr_target_temperature_step = 1
+    _attr_precision = PRECISION_WHOLE
 
-    @property
-    def max_temp(self):
-        """Return the maximum temperature."""
-        return MAX_TEMP
+    def __init__(self, coordinator: BonaireCoordinator) -> None:
+        super().__init__(coordinator, None)
+        # Set here, not on the class: the native name is not known there.
+        self._set_temperature_attr("temperature_unit", UnitOfTemperature.CELSIUS)
+        self._logged: set[str] = set()
+        self._update_attributes()
 
-    @property
-    def min_temp(self):
-        """Return the minimum temperature."""
-        return MIN_TEMP
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._update_attributes()
+        super()._handle_coordinator_update()
 
-    @property
-    def name(self):
-        """Return the name of the climate entity."""
-        return DEVICE_NAME
+    def _set_temperature_attr(self, name: str, value: float | str | None) -> None:
+        """Set `_attr_<name>` under the name this Home Assistant expects."""
+        setattr(self, _TEMPERATURE_ATTRS[name], value)
 
-    @property
-    def precision(self):
-        """Return the precision of the system."""
-        return PRECISION
+    def _log_once(self, key: str, message: str, value: str | None) -> None:
+        if key not in self._logged:
+            self._logged.add(key)
+            _LOGGER.warning(message, value)
 
-    @property
-    def preset_mode(self):
-        """Return current preset mode"""
-        return self._hub.preset_mode
+    def _update_attributes(self) -> None:
+        installation = self.coordinator.data.state.installation
+        self._attr_hvac_modes = _hvac_modes(installation)
+        self._attr_hvac_mode = None
+        self._set_temperature_attr("target_temperature", None)
+        self._attr_preset_modes = None
+        self._attr_preset_mode = None
+        self._attr_fan_modes = None
+        self._attr_fan_mode = None
+        features = _BASE_FEATURES
 
-    @property
-    def preset_modes(self):
-        """Return the list of available preset modes."""
-        return self._hub.preset_modes
+        zone = self.coordinator.data.zone
+        self._set_temperature_attr(
+            "current_temperature",
+            zone.room_temp if zone is not None else None,
+        )
+        if zone is not None:
+            features |= self._update_mode(zone)
+        if (
+            self._attr_hvac_mode is not None
+            and self._attr_hvac_mode not in self._attr_hvac_modes
+        ):
+            # Never show a mode that is not in the list (e.g. no installation).
+            self._attr_hvac_modes = [*self._attr_hvac_modes, self._attr_hvac_mode]
+        if self._attr_fan_modes:
+            features |= ClimateEntityFeature.FAN_MODE
+        if self._attr_preset_modes:
+            features |= ClimateEntityFeature.PRESET_MODE
+        self._attr_supported_features = features
 
-    @property
-    def supported_features(self):
-        """Return the list of supported features."""
-        return self._hub.supported_features
+    def _update_mode(self, zone: ZoneInfo) -> ClimateEntityFeature:
+        """Set mode, presets and fan modes; returns the target feature."""
+        if zone.system == "off":
+            self._attr_hvac_mode = HVACMode.OFF
+            self._show_controls(zone)
+            # Offered so a temperature can come with a mode; no target is
+            # shown (in heat the unit reports a placeholder 10 while off).
+            if _has_set_point(self.coordinator.data.state.installation):
+                return ClimateEntityFeature.TARGET_TEMPERATURE
+            return _NO_FEATURES
+        if zone.system != "on":
+            # A neutral state, logged once per value.
+            self._log_once(
+                f"system:{zone.system}",
+                "Unknown MyClimate power state %r; please report it",
+                zone.system,
+            )
+            return _NO_FEATURES
+        if not isinstance(zone.type, ApplianceType):
+            # A neutral state, logged once per type.
+            self._log_once(
+                f"type:{zone.type}",
+                "Unknown MyClimate appliance type %r; please report it",
+                zone.type,
+            )
+            return _NO_FEATURES
+        if zone.mode is None:
+            # No mode to show presets, targets or fan speeds for: either a
+            # type switch that left the mode to the unit, not reported yet,
+            # or a report without one, which is logged once.
+            reported = self.coordinator.data.state.zone_info
+            if reported is not None and reported.mode is None:
+                self._log_once(
+                    f"no-mode:{zone.type}",
+                    "MyClimate reported %s without a mode; please report it",
+                    zone.type,
+                )
+            if zone.type is ApplianceType.HEAT:
+                self._attr_hvac_mode = HVACMode.HEAT
+            else:
+                self._attr_hvac_mode = HVACMode.COOL
+            return _NO_FEATURES
+        self._show_controls(zone)
+        if zone.mode == "fan":
+            self._attr_hvac_mode = HVACMode.FAN_ONLY
+            return _NO_FEATURES
+        if zone.type is ApplianceType.EVAP:
+            self._attr_hvac_mode = HVACMode.COOL
+            return _NO_FEATURES
+        if zone.type is ApplianceType.HEAT:
+            self._attr_hvac_mode = HVACMode.HEAT
+        else:
+            self._attr_hvac_mode = HVACMode.COOL
+        state = self.coordinator.data.state
+        if (
+            state.zone_info is not None
+            and state.zone_info.system == "off"
+            and "setPoint" not in state.pending
+        ):
+            # Turning on: the set point reported while off is no target.
+            return ClimateEntityFeature.TARGET_TEMPERATURE
+        # In program the set point is the schedule's, or what overrides it.
+        # With no period of the schedule in effect the unit reports a value
+        # that is no temperature: nothing is shown.
+        target = zone.set_point
+        if target is not None and not (
+            commands.TEMPERATURE_MIN <= target <= commands.TEMPERATURE_MAX
+        ):
+            target = None
+        self._set_temperature_attr("target_temperature", target)
+        return ClimateEntityFeature.TARGET_TEMPERATURE
 
-    @property
-    def target_temperature(self):
-        """Return the temperature we try to reach."""
-        return self._hub.target_temperature
+    def _show_controls(self, zone: ZoneInfo) -> None:
+        installation = self.coordinator.data.state.installation
+        self._attr_preset_modes = climate_controls.zone_presets(installation, zone)
+        self._attr_preset_mode = climate_controls.zone_preset(installation, zone)
+        self._attr_fan_modes = climate_controls.fan_modes(zone)
+        self._attr_fan_mode = climate_controls.fan_mode(zone)
 
-    @property
-    def target_temperature_step(self):
-        """Return the supported step of target temperature."""
-        return TEMPERATURE_STEP
+    # Commands
 
-    @property
-    def temperature_unit(self):
-        """Return the unit of measurement."""
-        return UnitOfTemperature.CELSIUS
+    def _installation(self) -> Installation:
+        installation = self.coordinator.data.state.installation
+        if installation is None:
+            raise not_ready()
+        return installation
 
-    async def async_set_fan_mode(self, fan_mode):
-        """Set new target fan operation."""
-        await self._hub.async_set_fan_mode(fan_mode)
+    def _mode_command(self, hvac_mode: HVACMode) -> Callable[[], Mapping[str, str]]:
+        """The builder of an HVAC mode's fields.
 
-    async def async_set_hvac_mode(self, hvac_mode):
-        """Set new target hvac mode."""
-        await self._hub.async_set_hvac_mode(hvac_mode)
+        A mode the unit has no equivalent for gets a builder that refuses
+        it, so nothing is sent.
+        """
+        if hvac_mode == HVACMode.OFF:
+            return commands.turn_off
+        if hvac_mode == HVACMode.HEAT:
+            return functools.partial(
+                commands.heat,
+                self._installation(),
+                self._zone(),
+                self.coordinator.client.last_modes,
+            )
+        if hvac_mode == HVACMode.COOL:
+            return functools.partial(
+                commands.cool,
+                self._installation(),
+                self._zone(),
+                self.coordinator.client.last_modes,
+            )
+        if hvac_mode == HVACMode.FAN_ONLY:
+            return functools.partial(
+                commands.fan_only,
+                self._installation(),
+                self._zone(),
+            )
+        return functools.partial(_unsupported_mode, hvac_mode)
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        await self._send(self._mode_command(hvac_mode))
 
     async def async_turn_on(self) -> None:
-        await self._hub.async_turn_on()
+        await self._send(commands.turn_on)
 
     async def async_turn_off(self) -> None:
-        await self._hub.async_turn_off()
+        await self._send(commands.turn_off)
 
-    async def async_set_preset_mode(self, preset_mode):
-        """Set new target preset mode."""
-        await self._hub.async_set_preset_mode(preset_mode)
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        zone = self._zone()
+        installation = self._installation()
+        await self._send(
+            functools.partial(
+                climate_controls.set_zone_preset, installation, zone, preset_mode
+            )
+        )
 
-    async def async_set_temperature(self, **kwargs):
-        """Set new target temperature."""
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
+        zone = self._zone()
+        await self._send(
+            functools.partial(climate_controls.set_fan_mode, zone, fan_mode)
+        )
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        hvac_mode = kwargs.get(ATTR_HVAC_MODE)
         temperature = kwargs.get(ATTR_TEMPERATURE)
-        temperature = int(temperature)
-        await self._hub.async_set_temperature(temperature)
+        if temperature is None or hvac_mode == HVACMode.OFF:
+            # Off has no set point, so a temperature that comes with it is
+            # dropped: HomeKit Bridge sends one along when it turns the
+            # system off.
+            if hvac_mode is not None:
+                await self.async_set_hvac_mode(hvac_mode)
+            return
+        zone = self._zone()
+        # Without a mode only the set point is posted; refused while off,
+        # where a mode is needed. With one, both go in one post: validated
+        # as a whole, so nothing is half-applied.
+        mode_command: Callable[[], Mapping[str, str]] = (
+            dict if hvac_mode is None else self._mode_command(hvac_mode)
+        )
+
+        def build() -> dict[str, str]:
+            fields = mode_command()
+            # A mode that changes anything may bring its own set point: the
+            # current one then says nothing about which side a half is on.
+            keeps_set_point = all(
+                commands.same_field(name, zone.field(name), wanted)
+                for name, wanted in fields.items()
+            )
+            value = _whole_degrees(
+                float(temperature), zone.set_point if keeps_set_point else None
+            )
+            return commands.with_temperature(fields, zone, value)
+
+        await self._send(build)

@@ -1,12 +1,20 @@
 """Constants for the Bonaire MyClimate integration."""
 
-DEVICE_MANUFACTURER = "Bonaire"
-DEVICE_MODEL = "MyClimate Wi-Fi"
-DEVICE_NAME = "Bonaire MyClimate"
+from typing import Final
 
-DOMAIN = "bonaire_myclimate"
+DOMAIN: Final = "bonaire_myclimate"
 
-MAX_TEMP = 32
-MIN_TEMP = 10
-PRECISION = "1.0"
-TEMPERATURE_STEP = 1
+NAME: Final = "Bonaire MyClimate"
+MANUFACTURER: Final = "Bonaire"
+MODEL: Final = "MyClimate"
+
+# The device identifier and the climate unique ID, fixed so the IDs never
+# change with the unit; the other unique IDs add a suffix to it.
+BASE_ID: Final = "Bonaire MyClimate"
+
+# How long setup waits for the unit, in seconds.
+CONNECT_TIMEOUT: Final = 30.0
+
+SERVICE_SEND_RAW: Final = "send_raw_command"
+ATTR_RAW_COMMAND: Final = "raw_command"
+ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"

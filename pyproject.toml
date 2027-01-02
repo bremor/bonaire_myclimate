@@ -1,13 +1,31 @@
 [tool.ruff]
-# The oldest Python the protocol package supports.
+# The oldest Python of the oldest supported Home Assistant (hacs.json):
+# 2024.4 runs on 3.12. Ruff then rejects newer syntax in our own files.
+# compat(2025.2): py313, the Python of Home Assistant 2025.2
 target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
 
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests/integration"]
+
+# One coverage run feeds one report: CI runs the protocol unittests under
+# `coverage run`, then pytest with `--cov-append`, then `coverage report`
+# (see .github/workflows/ci.yml). A path, not a dotted name, so the
+# top-level `myclimate` imports map to the same files.
+[tool.coverage.run]
+source = ["custom_components/bonaire_myclimate"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
 [tool.mypy]
 strict = true
-# Checked as the top-level `myclimate` package, as its tests import it.
-mypy_path = "custom_components/bonaire_myclimate"
-explicit_package_bases = true
-files = ["custom_components/bonaire_myclimate/myclimate"]
+files = ["custom_components"]
+# Not the floor's 3.12: mypy reads the installed (newest) Home Assistant,
+# which needs 3.14 and uses newer syntax. The floor's Python is held by
+# ruff's target and by the 3.12 jobs in CI.
+python_version = "3.14"

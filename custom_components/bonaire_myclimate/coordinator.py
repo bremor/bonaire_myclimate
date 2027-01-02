@@ -1,0 +1,200 @@
+"""Coordinator: the MyClimate client's state, as Home Assistant data."""
+
+import asyncio
+import ipaddress
+import logging
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components import network
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.update_coordinator import (
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
+
+from .compat import COORDINATOR_TAKES_ENTRY, UPDATE_FAILED_TRANSLATES
+from .const import DOMAIN
+from .myclimate import (
+    DiscoveryTarget,
+    MyClimateClient,
+    MyClimateError,
+    MyClimateState,
+    Timings,
+    ZoneInfo,
+)
+from .myclimate.const import BROADCAST_ADDRESS
+
+_LOGGER = logging.getLogger(__name__)
+
+# ConfigEntry is generic from Home Assistant 2024.6 only; a `type` alias is
+# evaluated lazily, so older releases never subscript it.
+# compat(2024.6): drop this comment
+type BonaireConfigEntry = ConfigEntry[BonaireCoordinator]
+type ClientFactory = Callable[..., MyClimateClient]
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    """When Home Assistant treats the unit as lost; tests scale these down."""
+
+    # Entities become unavailable after this many failed reconnects in a
+    # row, not on one lost session.
+    unavailable_after_attempts: int = 3
+
+
+async def async_get_discovery_targets(hass: HomeAssistant) -> list[DiscoveryTarget]:
+    """Where to send discovery from: each enabled IPv4 address of HA.
+
+    Looked up on every discovery attempt, so a changed address or network
+    setting is used without a reload.
+    """
+    targets: list[DiscoveryTarget] = []
+    for adapter in await network.async_get_adapters(hass):
+        if not adapter["enabled"]:
+            continue
+        for address in adapter["ipv4"]:
+            ip = address["address"]
+            prefix = address["network_prefix"]
+            subnet = ipaddress.IPv4Network(f"{ip}/{prefix}", strict=False)
+            targets.append(DiscoveryTarget(ip, str(subnet.broadcast_address)))
+    if not targets:
+        source_ip = await network.async_get_source_ip(hass)
+        targets.append(DiscoveryTarget(source_ip, BROADCAST_ADDRESS))
+    return targets
+
+
+@dataclass(frozen=True)
+class BonaireData:
+    """What the entities show, computed once per report from the unit.
+
+    `zone` is the last reported zone info with the pending fields applied,
+    so controls show a request at once; None until the unit has reported.
+    """
+
+    state: MyClimateState
+    zone: ZoneInfo | None
+
+    @classmethod
+    def of(cls, state: MyClimateState) -> "BonaireData":
+        zone = state.zone_info
+        if zone is None:
+            return cls(state, None)
+        return cls(state, zone.with_fields(state.pending))
+
+
+class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
+    """Owns the client; every report from the unit updates the entities.
+
+    It does not poll: the unit reports changes by itself, and the session's
+    keep-alive checks the connection. A refresh asks the unit for zone info;
+    the answer arrives as a report, which updates the entities, and the
+    refresh then returns that same view, so
+    (`always_update=False`) the entities are not updated a second time
+    unless the data changed meanwhile. Entities become unavailable only
+    once reconnecting has failed `Thresholds.unavailable_after_attempts` times,
+    not on one lost session; one line is logged when the unit is reachable
+    again.
+    """
+
+    config_entry: BonaireConfigEntry
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        entry: BonaireConfigEntry,
+        client_factory: ClientFactory = MyClimateClient,
+        timings: Timings | None = None,
+        thresholds: Thresholds | None = None,
+    ) -> None:
+        if COORDINATOR_TAKES_ENTRY:
+            super().__init__(
+                hass,
+                _LOGGER,
+                config_entry=entry,
+                name=DOMAIN,
+                update_interval=None,
+                always_update=False,
+            )
+        else:  # compat(2024.11): always pass config_entry
+            super().__init__(
+                hass,
+                _LOGGER,
+                name=DOMAIN,
+                update_interval=None,
+                always_update=False,
+            )
+            self.config_entry = entry
+        self._timings = timings or Timings()
+        self._thresholds = thresholds or Thresholds()
+        self._was_unreachable = False
+        self._client = client_factory(
+            targets=self.async_discovery_targets,
+            on_state=self._on_state,
+            create_task=self._create_task,
+            timings=self._timings,
+        )
+
+    @property
+    def client(self) -> MyClimateClient:
+        return self._client
+
+    async def async_discovery_targets(self) -> list[DiscoveryTarget]:
+        return await async_get_discovery_targets(self.hass)
+
+    def _create_task(
+        self,
+        coro: Coroutine[Any, Any, None],
+        name: str,
+    ) -> asyncio.Task[None]:
+        # Not eager: started as by asyncio's create_task, which the protocol
+        # package is tested with.
+        return self.config_entry.async_create_background_task(
+            self.hass,
+            coro,
+            name,
+            eager_start=False,
+        )
+
+    def _unreachable(self, state: MyClimateState) -> bool:
+        return state.reconnect_failures >= self._thresholds.unavailable_after_attempts
+
+    @callback
+    def _on_state(self, state: MyClimateState) -> None:
+        unreachable = self._unreachable(state)
+        if unreachable:
+            self.data = BonaireData.of(state)
+            self.async_set_update_error(_unreachable_error())
+        else:
+            # Home Assistant logs only the failure; a manual update logs no
+            # recovery.
+            if self._was_unreachable:
+                _LOGGER.info("The Bonaire MyClimate unit is reachable again")
+            self.async_set_updated_data(BonaireData.of(state))
+        self._was_unreachable = unreachable
+
+    async def _async_update_data(self) -> BonaireData:
+        if self._unreachable(self._client.state):
+            raise _unreachable_error()
+        try:
+            await self._client.refresh()
+        except MyClimateError as error:
+            # Availability follows reconnect failures only; a refresh that
+            # did not finish changes nothing. One that got no reply has
+            # ended the session, and was retried on the next one until its
+            # deadline.
+            _LOGGER.debug("Zone info refresh did not complete: %s", error)
+        # The unit may have become unreachable while the refresh waited; a
+        # normal return would mark the entities available again.
+        if self._unreachable(self._client.state):
+            raise _unreachable_error()
+        return self.data
+
+
+def _unreachable_error() -> UpdateFailed:
+    if UPDATE_FAILED_TRANSLATES:
+        return UpdateFailed(translation_domain=DOMAIN, translation_key="unreachable")
+    # compat(2024.12): always raise the translated error above
+    return UpdateFailed("The Bonaire MyClimate unit cannot be reached")

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
+from . import commands
 from .const import PORT_LOCAL
 from .messages import DiscoveryReply
 from .models import Installation, ZoneInfo
@@ -59,6 +60,8 @@ class MyClimateClient:
     ) -> None:
         self._on_state = on_state
         self._state = MyClimateState()
+        # The mode each type was last reported in, fan only aside.
+        self._reported_modes: dict[str, str] = {}
         self._ready = asyncio.Event()
         self._started = False
         self._stopped = False
@@ -85,6 +88,13 @@ class MyClimateClient:
     @property
     def state(self) -> MyClimateState:
         return self._state
+
+    @property
+    def last_modes(self) -> Mapping[str, str]:
+        """The mode to come back to for each appliance type, fan only aside:
+        the last one asked for and not yet confirmed, else the last reported.
+        """
+        return {**self._reported_modes, **self._queue.modes_queued()}
 
     @property
     def local_port(self) -> int:
@@ -182,6 +192,9 @@ class MyClimateClient:
         # The queue first drops pending fields changed elsewhere, so a
         # change at the wall is never shown under an old pending value.
         self._state = replace(self._state, zone_info=zone_info)
+        type_, mode = zone_info.type, zone_info.mode
+        if type_ and mode and commands.is_resumable(type_, mode):
+            self._reported_modes[str(type_)] = mode
         self._receiving = True
         try:
             self._queue.zone_info_changed()

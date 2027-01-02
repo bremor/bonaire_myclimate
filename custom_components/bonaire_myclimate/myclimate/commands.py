@@ -3,6 +3,7 @@ confirm them against what the unit reports."""
 
 import logging
 from collections.abc import Mapping
+from types import MappingProxyType
 
 from .const import FAN_SPEEDS
 from .errors import CommandNotAppliedError, InvalidCommandError, InvalidCommandReason
@@ -20,8 +21,8 @@ _MODES = {
     ApplianceType.COOL: frozenset({"thermo"}),
     ApplianceType.EVAP: frozenset({"manual", "boost", "thermo"}),
 }
-# The mode sent when leaving fan only for the same type.
-_LEAVE_FAN = {
+# The mode sent to a type whose last mode is not known.
+_DEFAULT_MODES = {
     ApplianceType.HEAT: "thermo",
     ApplianceType.COOL: "thermo",
     ApplianceType.EVAP: "manual",
@@ -31,11 +32,14 @@ _SETTABLE = {
     ("heat", "thermo"),
     ("heat", "econ"),
     ("heat", "boost"),
+    ("heat", "program"),
     ("cool", "thermo"),
+    ("cool", "program"),
 }
 _SET_POINT_TYPES = {type_ for type_, _ in _SETTABLE}
-# Heat and cool modes whose set point is not a target temperature.
-_NO_TARGET_MODES = {"fan", "program"}
+# The heat and cool mode without a target temperature.
+_NO_TARGET_MODE = "fan"
+_NO_LAST_MODES: Mapping[str, str] = MappingProxyType({})
 
 
 def turn_on() -> dict[str, str]:
@@ -65,30 +69,54 @@ def fan_only(installation: Installation, zone: ZoneInfo) -> dict[str, str]:
     )
 
 
-def _choose(zone: ZoneInfo, appliance: ApplianceType) -> dict[str, str]:
-    """Turn on with `appliance`; the unit restores that type's own mode.
+def is_resumable(type_: ApplianceType | str | None, mode: str | None) -> bool:
+    """Whether `mode` is one to come back to when `type_` is chosen again:
+    not fan only, nor a mode not known here."""
+    type_ = ApplianceType.parse(type_)
+    if not isinstance(type_, ApplianceType):
+        return False
+    if mode == "program":
+        return type_ != ApplianceType.EVAP
+    return mode in _MODES[type_]
 
-    Fan only is a mode of the current type, so naming that type again would
-    keep it: then the type's thermostat mode (evap: manual) is sent too.
+
+def _choose(
+    zone: ZoneInfo, appliance: ApplianceType, last_modes: Mapping[str, str]
+) -> dict[str, str]:
+    """Turn on with `appliance`.
+
+    A switch names the type's last mode: the unit would restore its own,
+    which may be fan only. So does leaving fan only, a mode of the current
+    type: naming that type alone would keep it.
     """
     fields = {"system": "on", "type": appliance.value}
-    if zone.type == appliance and zone.mode == "fan":
-        fields["mode"] = _LEAVE_FAN[appliance]
+    if zone.type != appliance or zone.mode == "fan":
+        fields["mode"] = last_modes.get(appliance.value, _DEFAULT_MODES[appliance])
     return fields
 
 
-def heat(installation: Installation, zone: ZoneInfo) -> dict[str, str]:
+def heat(
+    installation: Installation,
+    zone: ZoneInfo,
+    last_modes: Mapping[str, str] = _NO_LAST_MODES,
+) -> dict[str, str]:
+    """Heat, in its last mode (`last_modes`, by type) after another type or
+    fan only."""
     if not installation.has(ApplianceType.HEAT):
         raise _unsupported_appliance("heating")
-    return _choose(zone, ApplianceType.HEAT)
+    return _choose(zone, ApplianceType.HEAT, last_modes)
 
 
-def cool(installation: Installation, zone: ZoneInfo) -> dict[str, str]:
-    """Refrigerated cooling, else evaporative."""
+def cool(
+    installation: Installation,
+    zone: ZoneInfo,
+    last_modes: Mapping[str, str] = _NO_LAST_MODES,
+) -> dict[str, str]:
+    """Refrigerated cooling, else evaporative; its mode as for `heat`."""
     if installation.has(ApplianceType.COOL):
-        return _choose(zone, ApplianceType.COOL)
+        return _choose(zone, ApplianceType.COOL, last_modes)
     if installation.has(ApplianceType.EVAP):
-        return _choose(zone, ApplianceType.EVAP)
+        return _choose(zone, ApplianceType.EVAP, last_modes)
     raise _unsupported_appliance("cooling")
 
 
@@ -149,7 +177,8 @@ def with_temperature(
     known here, so it is allowed. Refused while the system would stay off,
     whose type and mode are only its last ones. With no fields only the set
     point is posted, for the current mode, unless that mode has no target
-    temperature (evap, fan, program); a mode not known here is allowed.
+    temperature (evap, fan); a mode not known here is allowed. In program
+    the set point overrides the schedule's.
     """
     system = fields.get("system", zone.system)
     if system == "off":
@@ -161,7 +190,7 @@ def with_temperature(
     restored = "mode" not in fields and type_ != zone.type
     mode = None if restored else fields.get("mode", zone.mode)
     if not fields:
-        settable = type_ != ApplianceType.EVAP and mode not in _NO_TARGET_MODES
+        settable = type_ != ApplianceType.EVAP and mode != _NO_TARGET_MODE
     elif restored and type_ in _SET_POINT_TYPES:
         settable = system == "on"
     else:

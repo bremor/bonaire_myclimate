@@ -137,6 +137,10 @@ back to it; the zone selection is shared by all types. Zone changes sent
 while off are acknowledged but not applied, and a zone change sent in
 `program` keeps `program`.
 
+In `program` the unit works as in `thermo`, with the set point changed by
+the schedule. With no period of the schedule in effect the wall shows `--`
+and `setPoint` was 236.
+
 Changing zones directly from `1` to `2` makes the unit turn the fan off;
 going through `1,2` works. From `2` to `1` works directly. The unit
 appears to change zones in number order, so going up turns zone 1 off

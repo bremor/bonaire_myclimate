@@ -5,10 +5,6 @@ on:
   pull_request:
   workflow_dispatch:
 
-env:
-  # Lint only the protocol package and its tests.
-  LINT_PATHS: custom_components/bonaire_myclimate/myclimate tests/protocol tests/fixtures tests/sim
-
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -18,8 +14,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install -r requirements_test.txt
-      - run: ruff check --output-format=github $LINT_PATHS
-      - run: ruff format --diff $LINT_PATHS
+      - run: ruff check --output-format=github .
+      - run: ruff format --diff .
 
   typing:
     runs-on: ubuntu-latest
@@ -31,7 +27,114 @@ jobs:
       - run: pip install -r requirements_test.txt
       - run: mypy
 
+  # Home Assistant legs: for every fallback for older Home Assistant, the
+  # last release that needs it (old path) and the first with the new API
+  # (new path); plus the minimum in hacs.json and the newest the test
+  # plugin supports. Each leg names what it covers. A leg is the latest
+  # patch of its month that the test plugin pins (PyPI); the minimum's leg
+  # is hacs.json's own release. "released" is the last day of its month,
+  # after that patch shipped. Each runs on the newest Python its release
+  # supports. Each pinned leg carries a compat(YYYY.M) marker: the month
+  # after its own release, from which hacs.json's minimum leaves it
+  # nothing to test, so the marker test lists it for deletion.
+  # Adding a fallback: add a leg for each side of its release that is not
+  # here yet. "latest" installs requirements_test.txt and gates coverage;
+  # when an update moves it past a fallback, test_compat.py fails until a
+  # leg pins the release before it.
+  tests:
+    name: tests (HA ${{ matrix.ha }}, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    # test_compat.py checks that the installed release is this series, so
+    # a wrong plugin pin cannot silently move a leg off its boundary.
+    env:
+      HA_SERIES: ${{ matrix.ha }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The minimum (hacs.json), 2024.4.1: last before
+          # error_reason_translation_key.
+          # compat(2024.5): drop the 2024.4 leg
+          - {ha: "2024.4", ha_version: "2024.4.1", released: "2024-04-30", plugin: "0.13.112", python: "3.12"}
+          # 2024.5.5: error_reason_translation_key; last before generic
+          # ConfigEntry and runtime_data.
+          # compat(2024.6): drop the 2024.5 leg
+          - {ha: "2024.5", ha_version: "2024.5.5", released: "2024-05-31", plugin: "0.13.125", python: "3.12"}
+          # 2024.10.4: last before DataUpdateCoordinator(config_entry=).
+          # compat(2024.11): drop the 2024.10 leg
+          - {ha: "2024.10", ha_version: "2024.10.4", released: "2024-10-31", plugin: "0.13.175", python: "3.12"}
+          # 2024.11.3: DataUpdateCoordinator(config_entry=); last before the
+          # translated UpdateFailed.
+          # compat(2024.12): drop the 2024.11 leg
+          - {ha: "2024.11", ha_version: "2024.11.3", released: "2024-11-30", plugin: "0.13.184", python: "3.12"}
+          # 2024.12.5: translated UpdateFailed; last before ServiceCall.hass.
+          # compat(2025.1): drop the 2024.12 leg
+          - {ha: "2024.12", ha_version: "2024.12.5", released: "2024-12-31", plugin: "0.13.195", python: "3.13"}
+          # 2025.1.4: ServiceCall.hass.
+          # compat(2025.2): drop the 2025.1 leg
+          - {ha: "2025.1", ha_version: "2025.1.4", released: "2025-01-31", plugin: "0.13.205", python: "3.13"}
+          # 2025.2.5: last before AddConfigEntryEntitiesCallback.
+          # compat(2025.3): drop the 2025.2 leg
+          - {ha: "2025.2", ha_version: "2025.2.5", released: "2025-02-28", plugin: "0.13.215", python: "3.13"}
+          # 2025.3.4: AddConfigEntryEntitiesCallback.
+          # compat(2025.4): drop the 2025.3 leg
+          - {ha: "2025.3", ha_version: "2025.3.4", released: "2025-03-31", plugin: "0.13.225", python: "3.13"}
+          # 2026.8.3: last on voluptuous.
+          # compat(2026.9): drop the 2026.8 leg
+          - {ha: "2026.8", ha_version: "2026.8.3", released: "2026-08-31", plugin: "0.13.357", python: "3.14"}
+          # 2026.9.4: probatio.
+          # compat(2026.10): drop the 2026.9 leg
+          - {ha: "2026.9", ha_version: "2026.9.4", released: "2026-09-30", plugin: "0.13.367", python: "3.14"}
+          # The newest the test plugin supports (requirements_test.txt),
+          # 2026.10.4: last before the native climate temperature names.
+          - {ha: latest, ha_version: "2026.10.4", plugin: "", python: "3.14"}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      # The plugin pins its Home Assistant; that release's constraints pin
+      # the rest as it shipped, which the plugin's own fixtures expect.
+      - if: matrix.ha == 'latest'
+        run: >-
+          pip install -r requirements_test.txt
+          -c https://raw.githubusercontent.com/home-assistant/core/${{ matrix.ha_version }}/homeassistant/package_constraints.txt
+      # Older plugins pin a mypy-dev alpha that PyPI no longer has, and the
+      # tests do not use it: install the plugin alone, then what it requires
+      # without mypy-dev. What the constraints leave open is resolved as it
+      # was when that release shipped ("released"): newer releases of it
+      # break the older Home Assistant (josepy 2 breaks its acme). tzdata
+      # brings the US/Pacific zone the plugin sets, which the runner's own
+      # time zone database no longer has.
+      - if: matrix.ha != 'latest'
+        run: |
+          pip install uv
+          pip install --no-deps pytest-homeassistant-custom-component==${{ matrix.plugin }}
+          python -c "from importlib.metadata import requires; print('\n'.join(r for r in requires('pytest-homeassistant-custom-component') if not r.startswith('mypy-dev')))" > plugin-requirements.txt
+          curl -sSfL -o constraints.txt https://raw.githubusercontent.com/home-assistant/core/${{ matrix.ha_version }}/homeassistant/package_constraints.txt
+          uv pip install --system --exclude-newer ${{ matrix.released }} -r plugin-requirements.txt tzdata -c constraints.txt
+      # One coverage report for the protocol unittests and the Home
+      # Assistant tests, because most of the protocol package is only
+      # reached by the former. On the latest leg only; the pinned legs
+      # check behaviour.
+      - if: matrix.ha == 'latest'
+        run: >-
+          coverage run
+          --source=custom_components/bonaire_myclimate
+          -m unittest discover -s tests/protocol -t .
+      - if: matrix.ha == 'latest'
+        run: >-
+          pytest -v
+          --cov=custom_components/bonaire_myclimate --cov-append
+      - if: matrix.ha == 'latest'
+        run: coverage report --fail-under=95
+      - if: matrix.ha != 'latest'
+        run: pytest -v
+
   # Stdlib only, no pip install: keeps the protocol package free of HA.
+  # Every Python a supported Home Assistant runs on: 3.12 (2024.4-2025.1)
+  # to 3.14 (2026.3 onwards).
+  # compat(2025.2): drop 3.12
   protocol:
     name: protocol (Python ${{ matrix.python }})
     runs-on: ubuntu-latest
@@ -45,3 +148,20 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -B -m unittest discover -s tests/protocol -t .
+
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: hacs/action@main
+        with:
+          category: integration
+          # Repository settings that need admin rights to change, and the
+          # license, which the repository's authors have yet to choose.
+          ignore: brands description topics issues license

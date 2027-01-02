@@ -1,6 +1,7 @@
 """Typed views of the installation and zone info messages."""
 
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -98,7 +99,12 @@ class ZoneInfo:
             if value is not None:
                 room_temps[element.get("id") or str(index)] = value
                 room_temp = value
+        return cls._parse(raw, room_temps, room_temp)
 
+    @classmethod
+    def _parse(
+        cls, raw: dict[str, str], room_temps: dict[str, int], room_temp: int | None
+    ) -> "ZoneInfo":
         return cls(
             system=raw.get("system"),
             type=ApplianceType.parse(raw.get("type")),
@@ -110,6 +116,22 @@ class ZoneInfo:
             zone_list=_zones(raw.get("zoneList")),
             raw=raw,
         )
+
+    def with_fields(self, fields: Mapping[str, str]) -> "ZoneInfo":
+        """This zone info with post fields applied, as if the unit took them.
+
+        A new type brings back that type's own mode and set point, unknown
+        until the unit reports them: those the fields do not set are None
+        meanwhile. A type switch leaves the zones as reported.
+        """
+        if not fields:
+            return self
+        raw = {**self.raw, **fields}
+        if raw.get("type") != self.raw.get("type"):
+            for name in PER_TYPE_FIELDS:
+                if name not in fields:
+                    raw.pop(name, None)
+        return self._parse(raw, dict(self.room_temps), self.room_temp)
 
     @property
     def is_on(self) -> bool:

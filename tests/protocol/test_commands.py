@@ -46,18 +46,62 @@ class TestCommands(unittest.TestCase):
     def test_turn_off(self):
         self.assertEqual(commands.turn_off(), {"system": "off"})
 
-    def test_heat_and_cool_send_the_type_only(self):
-        # The unit restores the type's own mode and set point.
-        for current in (HEATING, COOLING, zone(None, None, system="off")):
-            with self.subTest(current=current.type):
+    def test_staying_on_the_type_sends_the_type_only(self):
+        self.assertEqual(
+            commands.heat(HEAT_COOL, HEATING, {"heat": "boost"}),
+            {"system": "on", "type": "heat"},
+        )
+        self.assertEqual(
+            commands.cool(HEAT_COOL, COOLING, {"cool": "thermo"}),
+            {"system": "on", "type": "cool"},
+        )
+
+    def test_switching_type_names_that_types_last_mode(self):
+        # The type alone could bring back fan only.
+        last = {"heat": "econ", "cool": "program", "evap": "boost"}
+        for system in ("on", "off"):
+            with self.subTest(system=system):
                 self.assertEqual(
-                    commands.heat(HEAT_COOL, current),
-                    {"system": "on", "type": "heat"},
+                    commands.heat(HEAT_COOL, replace(COOLING, system=system), last),
+                    {"system": "on", "type": "heat", "mode": "econ"},
                 )
                 self.assertEqual(
-                    commands.cool(HEAT_COOL, current),
-                    {"system": "on", "type": "cool"},
+                    commands.cool(HEAT_COOL, replace(HEATING, system=system), last),
+                    {"system": "on", "type": "cool", "mode": "program"},
                 )
+                self.assertEqual(
+                    commands.cool(EVAP_ONLY, replace(HEATING, system=system), last),
+                    {"system": "on", "type": "evap", "mode": "boost"},
+                )
+
+    def test_switching_type_without_a_last_mode_names_the_default(self):
+        cases = [
+            (commands.heat, HEAT_COOL, COOLING, "heat", "thermo"),
+            (commands.cool, HEAT_COOL, HEATING, "cool", "thermo"),
+            (commands.cool, EVAP_ONLY, HEATING, "evap", "manual"),
+            (commands.heat, HEAT_COOL, zone(None, None), "heat", "thermo"),
+        ]
+        for command, inst, current, sent, mode in cases:
+            with self.subTest(type=sent, current=current.type):
+                self.assertEqual(
+                    command(inst, current),
+                    {"system": "on", "type": sent, "mode": mode},
+                )
+
+    def test_modes_to_come_back_to(self):
+        for type_, mode, expected in (
+            (ApplianceType.HEAT, "econ", True),
+            (ApplianceType.HEAT, "program", True),
+            (ApplianceType.COOL, "program", True),
+            (ApplianceType.EVAP, "manual", True),
+            (ApplianceType.HEAT, "fan", False),
+            (ApplianceType.EVAP, "fan", False),
+            (ApplianceType.EVAP, "a mode not known here", False),
+            (ApplianceType.HEAT, None, False),
+            ("hybrid", "thermo", False),
+        ):
+            with self.subTest(type=type_, mode=mode):
+                self.assertIs(commands.is_resumable(type_, mode), expected)
 
     def test_leaving_fan_only_of_the_same_type_names_a_mode(self):
         # The type alone would keep fan only, the type's current mode.
@@ -73,17 +117,27 @@ class TestCommands(unittest.TestCase):
                         command(inst, zone(type_, "fan", system=system)),
                         {"system": "on", "type": sent, "mode": mode},
                     )
-        # Fan only of another type: that type's own mode is restored.
-        self.assertEqual(
-            commands.heat(HEAT_COOL, zone(ApplianceType.COOL, "fan")),
-            {"system": "on", "type": "heat"},
-        )
+
+    def test_leaving_fan_only_names_the_last_mode(self):
+        last = {"heat": "econ", "cool": "program"}
+        for system in ("on", "off"):
+            with self.subTest(system=system):
+                heat = zone(ApplianceType.HEAT, "fan", system=system)
+                self.assertEqual(
+                    commands.heat(HEAT_COOL, heat, last),
+                    {"system": "on", "type": "heat", "mode": "econ"},
+                )
+                cool = zone(ApplianceType.COOL, "fan", system=system)
+                self.assertEqual(
+                    commands.cool(HEAT_COOL, cool, last),
+                    {"system": "on", "type": "cool", "mode": "program"},
+                )
 
     def test_cool_prefers_refrigerated(self):
         both = Installation(
             {ApplianceType.COOL: ("1",), ApplianceType.EVAP: ("1",)}, {}
         )
-        self.assertEqual(commands.cool(both, HEATING), {"system": "on", "type": "cool"})
+        self.assertEqual(commands.cool(both, HEATING)["type"], "cool")
 
     def test_cool_evap_only_installation_fixture(self):
         inst = Installation.from_xml(
@@ -270,12 +324,27 @@ class TestCommands(unittest.TestCase):
                     {**fields, "setPoint": "21"},
                 )
 
+    def test_with_temperature_back_to_program(self):
+        # The set point overrides the schedule's.
+        for current in (COOLING, zone(ApplianceType.HEAT, "fan")):
+            with self.subTest(type=current.type):
+                fields = commands.heat(HEAT_COOL, current, {"heat": "program"})
+                self.assertEqual(
+                    commands.with_temperature(fields, current, 21),
+                    {
+                        "system": "on",
+                        "type": "heat",
+                        "mode": "program",
+                        "setPoint": "21",
+                    },
+                )
+
     def test_with_temperature_staying_on_the_type_checks_its_mode(self):
-        # Heat chosen while heating keeps the current mode: program has no
-        # target; econ does.
-        program = zone(ApplianceType.HEAT, "program")
+        # Heat chosen while heating keeps the current mode: one not known
+        # here may have no target; econ does.
+        unknown = zone(ApplianceType.HEAT, "turbo")
         with self.assertRaises(InvalidCommandError) as ctx:
-            commands.with_temperature(commands.heat(HEAT_COOL, program), program, 21)
+            commands.with_temperature(commands.heat(HEAT_COOL, unknown), unknown, 21)
         self.assertEqual(
             ctx.exception.reason, InvalidCommandReason.TEMPERATURE_NOT_SETTABLE
         )
@@ -309,8 +378,6 @@ class TestCommands(unittest.TestCase):
                 commands.cool(EVAP_ONLY, zone(ApplianceType.EVAP, "manual")),
                 zone(ApplianceType.EVAP, "manual"),
             ),
-            "heat program": ({"system": "on"}, zone(ApplianceType.HEAT, "program")),
-            "cool program": ({"system": "on"}, zone(ApplianceType.COOL, "program")),
             "cool econ": ({"system": "on", "mode": "econ"}, zone("cool", "thermo")),
             "unknown type": ({"system": "on"}, zone("hybrid", "thermo")),
         }
@@ -357,6 +424,8 @@ class TestCommands(unittest.TestCase):
         for current in (
             zone(ApplianceType.HEAT, "thermo"),
             zone(ApplianceType.COOL, "thermo"),
+            zone(ApplianceType.HEAT, "program"),
+            zone(ApplianceType.COOL, "program"),
             zone(ApplianceType.HEAT, "turbo"),
         ):
             with self.subTest(mode=current.mode):
@@ -373,8 +442,6 @@ class TestCommands(unittest.TestCase):
             zone(ApplianceType.EVAP, "manual"),
             zone(ApplianceType.HEAT, "fan"),
             zone(ApplianceType.COOL, "fan"),
-            zone(ApplianceType.HEAT, "program"),
-            zone(ApplianceType.COOL, "program"),
         ):
             with self.subTest(type=current.type, mode=current.mode):
                 with self.assertRaises(InvalidCommandError) as ctx:
