@@ -215,9 +215,13 @@ class TestCommands(unittest.TestCase):
 
     def test_evap_presets(self):
         evap = zone(ApplianceType.EVAP, "manual")
-        for mode in ("manual", "boost", "thermo"):
+        for mode in ("manual", "thermo"):
             with self.subTest(mode=mode):
                 self.assertEqual(commands.preset(evap, mode), {"mode": mode})
+        # Boost is full speed.
+        self.assertEqual(
+            commands.preset(evap, "boost"), {"mode": "boost", "fanSpeed": "8"}
+        )
         with self.assertRaises(InvalidCommandError) as ctx:
             commands.preset(evap, "comfort")
         self.assertEqual(ctx.exception.reason, InvalidCommandReason.UNSUPPORTED)
@@ -565,6 +569,151 @@ class TestSetZones(unittest.TestCase):
         for bad in ([""], ["1,2"]):
             with self.subTest(zone_ids=bad):
                 self.assertRefused(InvalidCommandReason.UNSUPPORTED, info, bad)
+
+
+EVERY = Installation(
+    {
+        ApplianceType.HEAT: ("1", "2"),
+        ApplianceType.COOL: ("Common", "1", "2"),
+        ApplianceType.EVAP: ("Common",),
+    },
+    {},
+)
+
+
+class TestSetClimate(unittest.TestCase):
+    """One post that turns on with a type, a mode and what it takes."""
+
+    def build(self, type_, mode, current=HEATING, **settings):
+        return commands.set_climate(
+            EVERY, current, ApplianceType(type_), mode, **settings
+        )
+
+    def assertRefused(self, reason, *args, **settings):
+        with self.assertRaises(InvalidCommandError) as ctx:
+            self.build(*args, **settings)
+        self.assertEqual(ctx.exception.reason, reason)
+
+    def test_every_mode_and_its_setting(self):
+        degrees = ({"set_point": 21}, {"setPoint": "21"})
+        speed = ({"speed": "3"}, {"fanSpeed": "3"})
+        level = ({"level": "5"}, {"setPoint": "5"})
+        cases = [
+            ("heat", "econ", *degrees),
+            ("heat", "thermo", *degrees),
+            ("heat", "boost", *degrees),
+            ("heat", "fan", *speed),
+            ("cool", "thermo", *degrees),
+            ("cool", "fan", *speed),
+            ("evap", "manual", *speed),
+            ("evap", "thermo", *level),
+            ("evap", "fan", *speed),
+        ]
+        for type_, mode, setting, field in cases:
+            for current in (HEATING, replace(COOLING, system="off")):
+                with self.subTest(type=type_, mode=mode, current=current.type):
+                    fields = {"system": "on", "type": type_, "mode": mode}
+                    self.assertEqual(self.build(type_, mode, current), fields)
+                    self.assertEqual(
+                        self.build(type_, mode, current, **setting),
+                        {**fields, **field},
+                    )
+
+    def test_evap_boost_is_full_speed(self):
+        self.assertEqual(
+            self.build("evap", "boost"),
+            {"system": "on", "type": "evap", "mode": "boost", "fanSpeed": "8"},
+        )
+
+    def test_setting_the_mode_does_not_take_refused(self):
+        refused = InvalidCommandReason.SETTING_NOT_IN_MODE
+        for type_, mode, setting in (
+            ("heat", "thermo", {"speed": "3"}),
+            ("heat", "thermo", {"level": "3"}),
+            ("heat", "fan", {"set_point": 21}),
+            ("cool", "thermo", {"level": "3"}),
+            ("evap", "manual", {"level": "3"}),
+            ("evap", "manual", {"set_point": 21}),
+            ("evap", "boost", {"speed": "8"}),
+            ("evap", "thermo", {"speed": "3"}),
+        ):
+            with self.subTest(type=type_, mode=mode, setting=setting):
+                self.assertRefused(refused, type_, mode, **setting)
+
+    def test_the_only_zone_of_a_type(self):
+        installation = Installation(
+            {ApplianceType.HEAT: ("1", "2"), ApplianceType.COOL: ("1",)}, {}
+        )
+
+        def build(zone_ids):
+            return commands.set_climate(
+                installation, HEATING, ApplianceType.COOL, "thermo", zone_ids=zone_ids
+            )
+
+        self.assertEqual(build(["1"])["zoneList"], "1")
+        for zone_ids, reason in (
+            (["2"], InvalidCommandReason.ZONE_UNAVAILABLE),
+            ([], InvalidCommandReason.LAST_ZONE),
+        ):
+            with (
+                self.subTest(zone_ids=zone_ids),
+                self.assertRaises(InvalidCommandError) as ctx,
+            ):
+                build(zone_ids)
+            self.assertEqual(ctx.exception.reason, reason)
+
+    def test_mode_the_type_lacks_refused(self):
+        unavailable = InvalidCommandReason.MODE_UNAVAILABLE
+        for type_, mode in (
+            ("cool", "econ"),
+            ("heat", "manual"),
+            ("evap", "econ"),
+            ("heat", "program"),
+            ("cool", "program"),
+            ("heat", ""),
+        ):
+            with self.subTest(type=type_, mode=mode):
+                self.assertRefused(unavailable, type_, mode)
+
+    def test_out_of_range_refused(self):
+        out_of_range = InvalidCommandReason.OUT_OF_RANGE
+        self.assertRefused(out_of_range, "heat", "thermo", set_point=33)
+        self.assertRefused(out_of_range, "heat", "fan", speed="0")
+        self.assertRefused(out_of_range, "evap", "thermo", level="9")
+
+    def test_appliance_the_unit_lacks_refused(self):
+        with self.assertRaises(InvalidCommandError) as ctx:
+            commands.set_climate(HEAT_COOL, HEATING, ApplianceType.EVAP, "manual")
+        self.assertEqual(ctx.exception.reason, InvalidCommandReason.UNSUPPORTED)
+
+    def test_zones_are_the_new_types(self):
+        heat = {"system": "on", "type": "heat", "mode": "thermo"}
+        # Off, on evap, whose Common heat does not have.
+        evap = reported(system="off", type="evap", mode="manual", zoneList="Common")
+        self.assertEqual(
+            self.build("heat", "thermo", evap, zone_ids=["2"]),
+            {**heat, "zoneList": "2"},
+        )
+        self.assertRefused(
+            InvalidCommandReason.ZONE_UNAVAILABLE,
+            "heat",
+            "thermo",
+            evap,
+            zone_ids=["3"],
+        )
+        self.assertRefused(
+            InvalidCommandReason.LAST_ZONE, "heat", "thermo", evap, zone_ids=[]
+        )
+
+    def test_common_stays_on_in_the_new_type(self):
+        # Heat has no Common, so what heat reports does not show it.
+        heating = reported(system="on", type="heat", mode="thermo", zoneList="1")
+        for zones, sent in ((["2"], "2,Common"), ([], "Common")):
+            with self.subTest(zones=zones):
+                self.assertEqual(
+                    self.build("cool", "thermo", heating, zone_ids=zones)["zoneList"],
+                    sent,
+                )
 
 
 def reported(**fields: str) -> ZoneInfo:

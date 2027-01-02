@@ -279,6 +279,26 @@ class TestZoneInfo(unittest.TestCase):
         self.assertEqual(same.set_point, 22)
         self.assertEqual(same.zone_list, info.zone_list)
 
+    def test_with_fields_new_type_keeps_only_zones_it_has(self):
+        installation = Installation(
+            zones={
+                ApplianceType.HEAT: ("1", "2"),
+                ApplianceType.EVAP: ("Common",),
+            },
+            zone_names={},
+        )
+        heat = zone_info("zoneinfo_heat.xml")
+        evap = {"system": "on", "type": "evap"}
+        self.assertEqual(heat.with_fields(evap, installation).zone_list, ())
+        common = zone_info("zoneinfo_evap_manual.xml")
+        switched = common.with_fields({"type": "heat"}, installation)
+        self.assertEqual(switched.zone_list, ())
+        # Zones chosen after the switch stand, as do those of the same type.
+        chosen = common.with_fields({"type": "heat", "zoneList": "2"}, installation)
+        self.assertEqual(chosen.zone_list, ("2",))
+        same = common.with_fields({"mode": "boost"}, installation)
+        self.assertEqual(same.zone_list, ("Common",))
+
 
 if __name__ == "__main__":
     unittest.main()

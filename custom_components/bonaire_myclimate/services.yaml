@@ -1,3 +1,59 @@
+set_climate:
+  fields:
+    system:
+      required: true
+      example: heat
+      selector:
+        select:
+          translation_key: system
+          options:
+            - heat
+            - cool
+            - evap
+    mode:
+      required: true
+      example: thermo
+      selector:
+        select:
+          options:
+            - econ
+            - thermo
+            - boost
+            - manual
+            - fan
+    temperature:
+      required: false
+      example: 21
+      selector:
+        number:
+          min: 10
+          max: 32
+          unit_of_measurement: "°C"
+    fan_speed:
+      required: false
+      example: 3
+      selector:
+        number:
+          min: 1
+          max: 8
+    level:
+      required: false
+      example: 5
+      selector:
+        number:
+          min: 1
+          max: 8
+    zones:
+      required: false
+      example: '["2"]'
+      selector:
+        text:
+          multiple: true
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: bonaire_myclimate
 set_zones:
   fields:
     zones:

@@ -22,8 +22,18 @@ ISSUE_POWER_CYCLE: Final = "power_cycle_module"
 ISSUE_PORT_IN_USE: Final = "port_in_use"
 PORT_RETRY_INTERVAL: Final = 30.0
 
+# Raised once, for an entry made before the climate controls changed.
+ISSUE_CONTROLS: Final = "controls_changed"
+UPGRADING_URL: Final = "https://github.com/bremor/bonaire_myclimate#upgrading-from-14"
+
 SERVICE_SEND_RAW: Final = "send_raw_command"
+SERVICE_SET_CLIMATE: Final = "set_climate"
 SERVICE_SET_ZONES: Final = "set_zones"
+ATTR_SYSTEM: Final = "system"
+ATTR_MODE: Final = "mode"
+ATTR_TEMPERATURE: Final = "temperature"
+ATTR_FAN_SPEED: Final = "fan_speed"
+ATTR_LEVEL: Final = "level"
 ATTR_RAW_COMMAND: Final = "raw_command"
 ATTR_ZONES: Final = "zones"
 ATTR_CONFIG_ENTRY_ID: Final = "config_entry_id"

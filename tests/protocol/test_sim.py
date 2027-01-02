@@ -137,7 +137,7 @@ class TestSimulatedUnit(unittest.IsolatedAsyncioTestCase):
 
 
 class TestPosts(unittest.TestCase):
-    """Each type remembers its own set point and mode; zones are shared."""
+    """Each type remembers its own set point, mode and zones."""
 
     def test_switching_type_restores_each_types_values(self):
         unit = SimulatedUnit()  # heat: zones 1,2, thermo, 22
@@ -145,24 +145,33 @@ class TestPosts(unittest.TestCase):
         unit.apply_post({"setPoint": "20", "mode": "econ"})
         unit.apply_post({"system": "on", "type": "cool"})
         self.assertEqual(unit.state["type"], "cool")
-        self.assertEqual(unit.state["zoneList"], "2")
+        self.assertEqual(unit.state["zoneList"], "1,2")
         self.assertEqual(unit.state["mode"], "thermo")
         self.assertEqual(unit.state["setPoint"], "24")
         unit.apply_post({"setPoint": "26"})
-        unit.apply_post({"zoneList": "1,2"})
+        unit.apply_post({"zoneList": "1"})
         unit.apply_post({"system": "on", "type": "heat"})
-        self.assertEqual(unit.state["zoneList"], "1,2")
+        self.assertEqual(unit.state["zoneList"], "2")
         self.assertEqual(unit.state["mode"], "econ")
         self.assertEqual(unit.state["setPoint"], "20")
         unit.apply_post({"system": "on", "type": "cool"})
         self.assertEqual(unit.state["setPoint"], "26")
+        self.assertEqual(unit.state["zoneList"], "1")
 
     def test_a_post_that_sets_values_wins_over_memory(self):
-        unit = SimulatedUnit()
-        unit.apply_post({"type": "cool", "mode": "fan", "setPoint": "27"})
-        self.assertEqual(unit.state["mode"], "fan")
+        unit = SimulatedUnit(zone_info="zoneinfo_cool.xml")
+        unit.apply_post({"type": "heat", "mode": "econ", "setPoint": "27"})
+        self.assertEqual(unit.state["mode"], "econ")
         self.assertEqual(unit.state["setPoint"], "27")
         self.assertEqual(unit.state["zoneList"], "1,2")
+
+    def test_fan_only_loses_a_set_point_and_gives_the_old_one_back(self):
+        unit = SimulatedUnit()
+        set_point = unit.state["setPoint"]
+        unit.apply_post({"mode": "fan", "setPoint": "27"})
+        self.assertNotIn("setPoint", unit.state)
+        unit.apply_post({"mode": "thermo"})
+        self.assertEqual(unit.state["setPoint"], set_point)
 
     def test_zone_change_while_off_is_not_applied(self):
         unit = SimulatedUnit(zone_info="zoneinfo_off.xml")
@@ -180,12 +189,13 @@ class TestPosts(unittest.TestCase):
         unit.apply_post({"zoneList": "2"})
         self.assertTrue(unit.fan_off_bug_triggered)
 
-    def test_type_switch_with_zones_trips_the_flag_too(self):
+    def test_zones_sent_with_a_type_switch_are_the_new_types(self):
         unit = SimulatedUnit()  # heat, zones 1,2
         unit.apply_post({"zoneList": "1"})
         unit.apply_post({"system": "on", "type": "cool", "zoneList": "2"})
         self.assertEqual(unit.state["zoneList"], "2")
-        self.assertTrue(unit.fan_off_bug_triggered)
+        self.assertEqual(unit._remembered["heat"]["zoneList"], "1")
+        self.assertFalse(unit.fan_off_bug_triggered)
 
 
 if __name__ == "__main__":

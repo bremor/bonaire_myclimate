@@ -34,6 +34,21 @@
     }
   },
   "entity": {
+    "climate": {
+      "bonaire": {
+        "state_attributes": {
+          "fan_mode": {
+            "name": "Level"
+          },
+          "preset_mode": {
+            "name": "Zones"
+          },
+          "swing_mode": {
+            "name": "Operation"
+          }
+        }
+      }
+    },
     "switch": {
       "zone": {
         "name": "{zone_name} zone"
@@ -41,6 +56,17 @@
     }
   },
   "issues": {
+    "controls_changed": {
+      "title": "Bonaire MyClimate: climate controls have changed",
+      "fix_flow": {
+        "step": {
+          "confirm": {
+            "title": "Climate controls have changed",
+            "description": "`econ`, `thermo`, `boost` and `manual` are now set with the **swing mode** (shown as \"Operation\"), not the fan mode.\n\nThe **fan mode** (shown as \"Level\") is now only a number from 1 to 8. In evaporative cooling, it no longer switches to `manual` or `boost`, so set the swing mode first.\n\nSetting the **zones** or the **temperature** while the system is off now gives an error, which stops an automation.\n\nPlease update any automations, scripts, scenes or dashboards that use these. See [Upgrading from 1.4]({readme}) in the README for details.\n\nSelect Submit to dismiss this notice."
+          }
+        }
+      }
+    },
     "port_in_use": {
       "title": "Bonaire MyClimate cannot use TCP port {port}",
       "description": "TCP port {port} is in use, so the MyClimate unit cannot connect back. Another integration, or another Home Assistant on the same host, is using it. This notice clears within 30 seconds of the port coming free."
@@ -56,6 +82,12 @@
     },
     "last_zone": {
       "message": "The last active zone cannot be turned off."
+    },
+    "mode_unavailable": {
+      "message": "That mode cannot be chosen for this system."
+    },
+    "setting_not_in_mode": {
+      "message": "This mode does not take that setting. The heating and cooling modes take a temperature, fan and manual take a fan speed, and the evaporative thermo mode takes a level."
     },
     "system_off": {
       "message": "Zones cannot be changed while the system is off."
@@ -97,7 +129,50 @@
       "message": "Bonaire MyClimate is not set up or not loaded."
     }
   },
+  "selector": {
+    "system": {
+      "options": {
+        "heat": "Heating",
+        "cool": "Refrigerated cooling",
+        "evap": "Evaporative cooling"
+      }
+    }
+  },
   "services": {
+    "set_climate": {
+      "name": "Set climate",
+      "description": "Turns the system on in the given mode, with its settings and zones, as one change.",
+      "fields": {
+        "system": {
+          "name": "System",
+          "description": "Heating, refrigerated cooling or evaporative cooling."
+        },
+        "mode": {
+          "name": "Mode",
+          "description": "One the system has, such as econ for heating or manual for evaporative cooling."
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "The target in whole degrees Celsius, for the heating and cooling modes except fan."
+        },
+        "fan_speed": {
+          "name": "Fan speed",
+          "description": "For fan, and for manual in evaporative cooling."
+        },
+        "level": {
+          "name": "Level",
+          "description": "The comfort level, for thermo in evaporative cooling."
+        },
+        "zones": {
+          "name": "Zones",
+          "description": "The zones to have on in that system, by their ID on the unit, for example 2, or 1 and 2. Left out, its zones do not change."
+        },
+        "config_entry_id": {
+          "name": "Configuration entry",
+          "description": "The MyClimate system to send to. Optional: the loaded one is used."
+        }
+      }
+    },
     "set_zones": {
       "name": "Set zones",
       "description": "Turns on exactly the given zones and turns the others off, as one change. When every new zone is higher-numbered than every old one, the old and new zones are on together for a moment so the fan does not cut out.",

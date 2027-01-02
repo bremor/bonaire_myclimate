@@ -1,6 +1,7 @@
 """Build and validate the field dicts for postzoneinfo commands, and
 confirm them against what the unit reports."""
 
+import enum
 import logging
 from collections.abc import Iterable, Mapping
 from types import MappingProxyType
@@ -14,12 +15,31 @@ _LOGGER = logging.getLogger(__name__)
 TEMPERATURE_MIN = 10
 TEMPERATURE_MAX = 32
 
-# The modes that can be chosen for each appliance type (program is the
-# unit's schedule and fan has its own command).
-_MODES = {
-    ApplianceType.HEAT: frozenset({"thermo", "econ", "boost"}),
-    ApplianceType.COOL: frozenset({"thermo"}),
-    ApplianceType.EVAP: frozenset({"manual", "boost", "thermo"}),
+
+class Setting(enum.Enum):
+    """What a mode can be given besides its zones."""
+
+    TEMPERATURE = "temperature"
+    FAN_SPEED = "fan_speed"
+    LEVEL = "level"
+
+
+# The modes that can be chosen for each appliance type, in the order to
+# offer them, and the setting each takes. Fan is left out: each type has it,
+# and it is no mode to come back to. So is program, the unit's schedule,
+# which cannot be started from here yet.
+MODES: Mapping[ApplianceType, Mapping[str, Setting | None]] = {
+    ApplianceType.HEAT: {
+        "econ": Setting.TEMPERATURE,
+        "thermo": Setting.TEMPERATURE,
+        "boost": Setting.TEMPERATURE,
+    },
+    ApplianceType.COOL: {"thermo": Setting.TEMPERATURE},
+    ApplianceType.EVAP: {
+        "manual": Setting.FAN_SPEED,
+        "boost": None,
+        "thermo": Setting.LEVEL,
+    },
 }
 # The mode sent to a type whose last mode is not known.
 _DEFAULT_MODES = {
@@ -77,7 +97,7 @@ def is_resumable(type_: ApplianceType | str | None, mode: str | None) -> bool:
         return False
     if mode == "program":
         return type_ != ApplianceType.EVAP
-    return mode in _MODES[type_]
+    return mode in MODES[type_]
 
 
 def _choose(
@@ -126,12 +146,21 @@ def preset(zone: ZoneInfo, mode: str) -> dict[str, str]:
         raise InvalidCommandError(
             InvalidCommandReason.UNSUPPORTED, "Presets need heat, cool or evap"
         )
-    if mode not in _MODES[zone.type]:
+    if mode not in MODES[zone.type]:
         raise InvalidCommandError(
             InvalidCommandReason.UNSUPPORTED,
             f"Mode {mode!r} cannot be chosen for {zone.type.value}",
         )
-    return {"mode": mode}
+    return _with_mode({}, zone.type, mode)
+
+
+def _with_mode(
+    fields: Mapping[str, str], appliance: ApplianceType, mode: str
+) -> dict[str, str]:
+    """`fields` with the mode, and evap boost's speed: always the highest."""
+    if appliance is ApplianceType.EVAP and mode == "boost":
+        return {**fields, "mode": mode, "fanSpeed": FAN_SPEEDS[-1]}
+    return {**fields, "mode": mode}
 
 
 def fan_speed(zone: ZoneInfo, speed: str) -> dict[str, str]:
@@ -259,6 +288,70 @@ def set_zones(
             InvalidCommandReason.LAST_ZONE, "The last active zone cannot be off"
         )
     return {"zoneList": join_zones(wanted)}
+
+
+def set_climate(
+    installation: Installation,
+    zone: ZoneInfo,
+    appliance: ApplianceType,
+    mode: str,
+    *,
+    set_point: int | None = None,
+    speed: str | None = None,
+    level: str | None = None,
+    zone_ids: Iterable[str] | None = None,
+) -> dict[str, str]:
+    """Turn on with this type and mode, and what the mode takes, as one post.
+
+    The zones are the new type's: exactly these on, as for `set_zones`.
+    """
+    if not installation.has(appliance):
+        raise _unsupported_appliance(appliance.value)
+    if mode == "fan":
+        takes: Setting | None = Setting.FAN_SPEED
+    elif mode in MODES[appliance]:
+        takes = MODES[appliance][mode]
+    else:
+        raise InvalidCommandError(
+            InvalidCommandReason.MODE_UNAVAILABLE,
+            f"Mode {mode!r} cannot be chosen for {appliance.value}",
+        )
+    given = {
+        Setting.TEMPERATURE: set_point,
+        Setting.FAN_SPEED: speed,
+        Setting.LEVEL: level,
+    }
+    for setting, value in given.items():
+        if value is not None and setting is not takes:
+            raise InvalidCommandError(
+                InvalidCommandReason.SETTING_NOT_IN_MODE,
+                f"{appliance.value} {mode} takes no {setting.value}",
+            )
+
+    fields = _with_mode({"system": "on", "type": appliance.value}, appliance, mode)
+    if set_point is not None:
+        fields |= temperature(set_point)
+    if speed is not None:
+        _check_speed(speed)
+        fields["fanSpeed"] = speed
+    if level is not None:
+        _check_speed(level)
+        fields["setPoint"] = level
+    if zone_ids is None:
+        return fields
+    wanted = set(zone_ids)
+    listed = installation.zones[appliance]
+    if wanted and wanted == set(listed) - {COMMON_ZONE}:
+        # Every zone: also a type's only one, which is never offered to switch.
+        fields["zoneList"] = join_zones(set(listed))
+    else:
+        target = zone.with_fields(fields, installation)
+        if zone.type != appliance and COMMON_ZONE in installation.zones[appliance]:
+            # On in the new type, whatever the old one's zones are.
+            shown = join_zones({*target.zone_list, COMMON_ZONE})
+            target = target.with_fields({"zoneList": shown})
+        fields |= set_zones(installation, target, wanted)
+    return fields
 
 
 def same_field(name: str, reported: str | None, wanted: str | None) -> bool:

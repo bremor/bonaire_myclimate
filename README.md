@@ -13,8 +13,8 @@ protocol as far as it is known is in [docs/protocol.md](docs/protocol.md).
 ## What it does
 
 - One climate entity for the whole system: on/off, heat, cool and fan only,
-  the target temperature, zones as presets, and heat modes and fan speeds as
-  fan modes.
+  the target temperature, the zones, the unit's own modes such as `econ`, and
+  the fan speed.
 - One switch per zone, named after the zones on the unit.
 - Whether Home Assistant can reach the unit.
 - Only the modes your unit has, detected from its installation.
@@ -63,9 +63,19 @@ or later; on an older release, delete the integration and add it again.
 
 ## Entities
 
-- `climate.bonaire_myclimate`: the whole system. Its presets are the
-  combinations of your zones, such as `1,2`; its fan modes are `econ`,
-  `thermo` and `boost` for heat, and otherwise the fan speeds.
+- `climate.bonaire_myclimate`: the whole system. Besides the temperature it
+  has three lists. They have their own labels in Home Assistant, but
+  automations know them as the preset, swing and fan mode:
+
+  | Label | In automations | Values |
+  | --- | --- | --- |
+  | Zones | `preset_mode` | The combinations of your zones, such as `1,2` |
+  | Operation | `swing_mode` | Heating: `econ`, `thermo`, `boost`. Cooling: `thermo`. Evaporative: `manual`, `boost`, `thermo` |
+  | Level | `fan_mode` | `1` to `8` |
+
+  "Level" is the comfort level in evaporative `thermo`, and otherwise the
+  fan speed. A list the mode does not have is hidden, and nothing is
+  selected while the system is off.
 - `switch.bonaire_myclimate_zone_<n>`: one per zone, named after the zone
   on the unit. A zone renamed on the unit shows after a reload. An
   appliance with a single zone has no switch, unless `Common` is listed
@@ -85,6 +95,33 @@ replaced Wi-Fi module just works.
 
 ## Services
 
+### `bonaire_myclimate.set_climate`
+
+Turns the system on in the mode you give, from any state, as one change.
+Settings left out stay as the unit last had them for that system.
+
+```yaml
+action: bonaire_myclimate.set_climate
+data:
+  system: heat
+  mode: thermo
+  temperature: 21
+  zones: ["2"]
+```
+
+| `system` | `mode` | Can also set |
+| --- | --- | --- |
+| `heat` | `econ`, `thermo`, `boost` | `temperature` |
+| `cool` (refrigerated) | `thermo` | `temperature` |
+| `evap` (evaporative) | `manual` | `fan_speed` |
+| `evap` | `boost` | |
+| `evap` | `thermo` | `level` |
+| any | `fan` | `fan_speed` |
+
+`temperature` is in whole degrees Celsius, `fan_speed` and `level` go from
+1 to 8, and `zones` works in every mode, as for `set_zones`. Each system
+keeps its own zones, so these are only for the one you name.
+
 ### `bonaire_myclimate.set_zones`
 
 Turns on exactly the given zones and turns the others off, as one change.
@@ -101,6 +138,9 @@ data:
 
 `Common` is not given: it is always on, so `zones: []` turns every other
 zone off. On a system without `Common`, at least one zone must stay on.
+
+Heating and cooling each keep their own zones, and `set_zones` changes those
+of the one in use. To switch and change zones together, use `set_climate`.
 
 ### `bonaire_myclimate.send_raw_command`
 
@@ -247,6 +287,37 @@ control:
     1,2:
       name: Everywhere
 ```
+
+## Upgrading from 1.4
+
+Automations, scripts and scenes may need changing.
+
+**The unit's own modes are now the swing mode**, which Home Assistant shows
+as "Operation", instead of the fan mode:
+
+| | In 1.4 | Now |
+| --- | --- | --- |
+| Heating | Fan mode `econ`, `thermo` or `boost` | Swing mode `econ`, `thermo` or `boost` |
+| Refrigerated cooling | Fan mode `thermo` | Swing mode `thermo` |
+| Evaporative cooling | Fan mode `1` to `7` | Swing mode `manual`, then fan mode `1` to `8` |
+| Evaporative cooling | Fan mode `8` | Swing mode `boost` |
+
+Evaporative fan mode `0` is gone. Zones and **Fan only** are set as before.
+
+**Zones and the temperature cannot be set while the system is off.** This
+now gives an error, which stops an automation. Turn the system on first, or
+do it all in one step:
+
+```yaml
+action: bonaire_myclimate.set_climate
+data:
+  system: heat
+  mode: econ
+  temperature: 21
+  zones: ["1", "2"]
+```
+
+**Save your scenes again**, including those saved while the system was off.
 
 ## Troubleshooting
 

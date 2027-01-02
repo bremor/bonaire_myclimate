@@ -26,6 +26,7 @@ from tests.protocol.fakes import FAST, FakeChannel
 from tests.sim.unit import SimulatedUnit
 
 INSTALLATION = Installation.from_xml(decode(load_fixture("installation.xml")))
+HEAT_EVAP = Installation.from_xml(decode(load_fixture("installation_heat_evap.xml")))
 
 
 class Pace(enum.Enum):
@@ -67,10 +68,18 @@ def temperature(value: int, choose: Action | None = None) -> Action:
     return build
 
 
-def fan_mode(value: str) -> Action:
+def operation(value: str) -> Action:
     def build(client: MyClimateClient, zone: ZoneInfo) -> dict[str, str]:
-        refuse_unlisted(value in climate_controls.fan_modes(zone))
-        return climate_controls.set_fan_mode(zone, value)
+        refuse_unlisted(value in climate_controls.operations(zone))
+        return climate_controls.set_operation(zone, value)
+
+    return build
+
+
+def level(value: str) -> Action:
+    def build(client: MyClimateClient, zone: ZoneInfo) -> dict[str, str]:
+        refuse_unlisted(value in climate_controls.levels(zone))
+        return climate_controls.set_level(zone, value)
 
     return build
 
@@ -91,19 +100,40 @@ ACTIONS: dict[str, Action] = {
     "25": temperature(25),
     "heat at 20": temperature(20, heat),
     "cool at 26": temperature(26, cool),
-    "econ": fan_mode("econ"),
-    "boost": fan_mode("boost"),
-    "speed 5": fan_mode("5"),
+    "econ": operation("econ"),
+    "boost": operation("boost"),
+    "level 5": level("5"),
     "zone 1": zones("1"),
     "zone 2": zones("2"),
     "zones 1,2": zones("1,2"),
 }
 
 
+# On a unit with heat and evap.
+EVAP_ACTIONS: dict[str, Action] = {
+    "off": lambda client, zone: commands.turn_off(),
+    "heat": lambda client, zone: commands.heat(HEAT_EVAP, zone, client.last_modes),
+    "cool": lambda client, zone: commands.cool(HEAT_EVAP, zone, client.last_modes),
+    "fan only": lambda client, zone: commands.fan_only(HEAT_EVAP, zone),
+    "manual": operation("manual"),
+    "boost": operation("boost"),
+    "thermo": operation("thermo"),
+    "level 3": level("3"),
+    "level 6": level("6"),
+    "zone 1": lambda client, zone: climate_controls.set_zone_preset(
+        HEAT_EVAP, zone, "1"
+    ),
+}
+
+
 class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
+    actions = ACTIONS
+    installation = INSTALLATION
+    installation_fixture = "installation.xml"
+
     async def run_actions(self, names: tuple[str, ...], start: str, pace: Pace):
         """Where the unit ends up, and what each action's caller got."""
-        unit = SimulatedUnit(zone_info=start)
+        unit = SimulatedUnit(installation=self.installation_fixture, zone_info=start)
         link = FakeChannel(unit)
         tasks: list[asyncio.Task] = []
 
@@ -141,8 +171,8 @@ class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
             state = client.state
             try:
                 # Built from what the user sees, as the entity does.
-                shown = state.zone_info.with_fields(state.pending)
-                await client.send(ACTIONS[name](client, shown))
+                shown = state.zone_info.with_fields(state.pending, self.installation)
+                await client.send(self.actions[name](client, shown))
             except MyClimateError as error:
                 return str(error.reason)
             return "ok"
@@ -165,12 +195,13 @@ class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
 
         remembered = {type_: dict(own) for type_, own in unit._remembered.items()}
         remembered[unit.state["type"]] = {
-            name: unit.state[name] for name in ("mode", "setPoint")
+            name: unit.state.get(name) for name in ("mode", "setPoint", "zoneList")
         }
         return {
             "state": dict(unit.state),
             "remembered": remembered,
             "results": results,
+            "held": dict(unit.held_set_points),
             "fan turned off": unit.fan_off_bug_triggered,
         }
 
@@ -199,6 +230,44 @@ class TestQuickClicks(unittest.IsolatedAsyncioTestCase):
     async def test_heat_comes_back_in_a_mode_not_confirmed_yet(self):
         for mode in ("econ", "boost"):
             await self.check((mode, "cool", "heat"), "zoneinfo_heat.xml")
+
+    async def test_zones_go_to_the_system_they_were_chosen_in(self):
+        for start in ("zoneinfo_heat.xml", "zoneinfo_cool.xml"):
+            for names in (
+                ("zone 1", "cool", "zone 2"),
+                ("zone 1", "heat", "zone 2"),
+                ("cool", "zone 1", "heat"),
+                ("heat", "zone 1", "cool"),
+            ):
+                await self.check(names, start)
+
+
+class TestQuickEvapClicks(TestQuickClicks):
+    actions = EVAP_ACTIONS
+    installation = HEAT_EVAP
+    installation_fixture = "installation_heat_evap.xml"
+
+    async def test_every_pair(self):
+        for start in (
+            "zoneinfo_evap_manual.xml",
+            "zoneinfo_evap_boost.xml",
+            "zoneinfo_evap_thermo.xml",
+            "zoneinfo_heat.xml",
+        ):
+            await asyncio.gather(
+                *(
+                    self.check(pair, start)
+                    for pair in itertools.product(EVAP_ACTIONS, repeat=2)
+                )
+            )
+
+    async def test_heat_comes_back_in_a_mode_not_confirmed_yet(self):
+        for mode in ("boost", "thermo"):
+            await self.check((mode, "heat", "cool"), "zoneinfo_evap_manual.xml")
+
+    async def test_zones_go_to_the_system_they_were_chosen_in(self):
+        for names in (("zone 1", "cool", "heat"), ("cool", "heat", "zone 1")):
+            await self.check(names, "zoneinfo_heat.xml")
 
 
 if __name__ == "__main__":

@@ -6,8 +6,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 # Post fields the unit remembers per type: a type switch restores the new
-# type's own values for those it does not set. The zone selection is shared
-# by all types, so it is not one of them.
+# type's own values for those it does not set. Their old values are not shown
+# meanwhile. The zones are per type too, but the old ones stay shown until
+# the unit reports, so a zone switch always has zones to start from.
 PER_TYPE_FIELDS = ("mode", "setPoint")
 
 # The system as a whole, not a zone the user switches; its roomTemp is the
@@ -139,12 +140,16 @@ class ZoneInfo:
             raw=raw,
         )
 
-    def with_fields(self, fields: Mapping[str, str]) -> "ZoneInfo":
+    def with_fields(
+        self, fields: Mapping[str, str], installation: Installation | None = None
+    ) -> "ZoneInfo":
         """This zone info with post fields applied, as if the unit took them.
 
         A new type brings back that type's own mode and set point, unknown
         until the unit reports them: those the fields do not set are None
-        meanwhile. A type switch leaves the zones as reported.
+        meanwhile. The zones stay as they were, except those `installation`
+        does not list for the new type: a command built from them would
+        otherwise send it a zone it does not have.
         """
         if not fields:
             return self
@@ -153,6 +158,12 @@ class ZoneInfo:
             for name in PER_TYPE_FIELDS:
                 if name not in fields:
                     raw.pop(name, None)
+            type_ = ApplianceType.parse(raw.get("type"))
+            if installation is not None and isinstance(type_, ApplianceType):
+                listed = installation.zones.get(type_, ())
+                raw["zoneList"] = ",".join(
+                    zone for zone in _zones(raw.get("zoneList")) if zone in listed
+                )
         return self._parse(raw, dict(self.room_temps), self.room_temp)
 
     @property

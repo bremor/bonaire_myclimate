@@ -134,10 +134,10 @@ messages carry no request id.
 | evap | `manual`, `fan` | – | `1`–`8` |
 | evap | `boost` | – | `8` |
 
-Each type remembers its own mode and set point, restored when switching
-back to it; the zone selection is shared by all types. Zone changes sent
-while off are acknowledged but not applied, and a zone change sent in
-`program` keeps `program`.
+Each type remembers its own mode, set point and zones, restored when
+switching back to it. A post that switches type can set them too: they are
+then the new type's. Zone changes sent while off are acknowledged but not
+applied, and a zone change sent in `program` keeps `program`.
 
 In `program` the unit works as in `thermo`, with the set point changed by
 the schedule. With no period of the schedule in effect the wall shows `--`

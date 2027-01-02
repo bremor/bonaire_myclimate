@@ -407,16 +407,77 @@ class TestTypeSwitchMerging(MemoryTestCase):
         self.assertEqual(self.unit.posts, [{"setPoint": "20"}, switch])
         self.assertEqual(self.unit._remembered["heat"]["setPoint"], "20")
 
-    async def test_switch_merges_into_waiting_zones(self):
-        # The zone selection is shared by all types, so nothing of heat's
-        # is lost: one post, and the zones carry over to cool.
+    async def test_mode_does_not_merge_into_a_setting_it_lacks(self):
+        fan_only = {"system": "on", "mode": "fan"}
+        heat = {"system": "on", "type": "heat", "mode": "thermo"}
+        for setting, mode in (
+            ({"setPoint": "24"}, fan_only),
+            ({"mode": "econ", "setPoint": "24"}, fan_only),
+            ({"fanSpeed": "5"}, heat),
+        ):
+            with self.subTest(setting=setting):
+                queue = self.start(LONG_WINDOW)
+                requests = [
+                    asyncio.ensure_future(queue.post(fields))
+                    for fields in (setting, mode)
+                ]
+                await asyncio.sleep(0)
+                self.assertEqual([i.fields for i in queue._waiting], [setting, mode])
+                await queue.stop()
+                await asyncio.gather(*requests, return_exceptions=True)
+
+    async def test_heat_mode_merges_into_a_waiting_set_point(self):
+        queue = self.start(LONG_WINDOW)
+        requests = [
+            asyncio.ensure_future(queue.post(fields))
+            for fields in ({"setPoint": "24"}, {"mode": "econ"})
+        ]
+        await asyncio.sleep(0)
+        self.assertEqual(
+            [i.fields for i in queue._waiting], [{"setPoint": "24", "mode": "econ"}]
+        )
+        await queue.stop()
+        await asyncio.gather(*requests, return_exceptions=True)
+
+    async def test_switch_does_not_merge_into_waiting_zones(self):
+        # The zones are heat's: they go first, and cool keeps its own.
         queue = self.start(WINDOW)
         first = asyncio.ensure_future(queue.post({"zoneList": "1"}))
         await asyncio.sleep(0.05)
         switch = {"system": "on", "type": "cool"}
         await asyncio.gather(first, queue.post(switch))
-        self.assertEqual(self.unit.posts, [{"zoneList": "1", **switch}])
-        self.assertEqual(self.unit.state["zoneList"], "1")
+        self.assertEqual(self.unit.posts, [{"zoneList": "1"}, switch])
+        self.assertEqual(self.unit._remembered["heat"]["zoneList"], "1")
+        self.assertEqual(self.unit.state["zoneList"], "1,2")
+
+    async def test_zones_merge_into_a_waiting_switch(self):
+        # Chosen after the switch, so they are cool's: one post. No bridge
+        # through heat's zones, which a switch does not need.
+        self.unit.state["zoneList"] = "1"
+        queue = self.start(WINDOW)
+        switch = {"system": "on", "type": "cool", "mode": "thermo"}
+        first = asyncio.ensure_future(queue.post(switch))
+        await asyncio.sleep(0.05)
+        await asyncio.gather(first, queue.post({"zoneList": "2"}))
+        self.assertEqual(self.unit.posts, [{**switch, "zoneList": "2"}])
+        self.assertEqual(self.unit.state["zoneList"], "2")
+        self.assertEqual(self.unit._remembered["heat"]["zoneList"], "1")
+        self.assertFalse(self.unit.fan_off_bug_triggered)
+
+    async def test_waiting_switch_with_its_own_settings_is_not_replaced(self):
+        # Cool's zones or fan speed would otherwise go to heat.
+        queue = self.start(WINDOW)
+        heat = {"system": "on", "type": "heat", "mode": "thermo"}
+        for mode, own in (("thermo", {"zoneList": "1"}), ("fan", {"fanSpeed": "5"})):
+            with self.subTest(own=own):
+                self.unit.posts.clear()
+                cool = {"system": "on", "type": "cool", "mode": mode}
+                requests = []
+                for fields in (cool, own, heat):
+                    requests.append(asyncio.ensure_future(queue.post(fields)))
+                    await asyncio.sleep(0)
+                await asyncio.gather(*requests)
+                self.assertEqual(self.unit.posts, [{**cool, **own}, heat])
 
     async def test_switch_with_its_own_set_point_does_not_merge_into_one(self):
         # Each set point is for its own type: heat keeps 20, cool gets 25.
@@ -623,13 +684,12 @@ class TestZoneBridge(MemoryTestCase):
         await queue.post({"zoneList": "1,Common"})
         self.assertEqual(self.unit.posts, [{"zoneList": "1,Common"}])
 
-    async def test_bridged_with_a_type_switch(self):
+    async def test_not_bridged_with_a_type_switch(self):
+        # Cool's zone 1 says nothing about heat's zones.
         queue = self.start()
         switch = {"system": "on", "type": "heat", "zoneList": "2"}
         await queue.post(switch)
-        self.assertEqual(
-            self.unit.posts, [{**switch, "zoneList": "1,2"}, {"zoneList": "2"}]
-        )
+        self.assertEqual(self.unit.posts, [switch])
         self.assertFalse(self.unit.fan_off_bug_triggered)
         self.assertEqual(self.unit.state["type"], "heat")
 
@@ -742,14 +802,14 @@ class TestVerification(MemoryTestCase):
     async def test_wall_change_while_reconnecting_is_not_undone(self):
         queue = self.start()
         self.link.acks = ["timeout"]
-        command = asyncio.ensure_future(queue.post({"setPoint": "22", "mode": "fan"}))
+        command = asyncio.ensure_future(queue.post({"setPoint": "22", "mode": "econ"}))
         await until(lambda: self.unit.posts)
         self.unit.state["setPoint"] = "20"
         self.link.connect()
         await command
         # The wall's set point stands; the mode is still wanted.
         self.assertEqual(
-            self.unit.posts, [{"setPoint": "22", "mode": "fan"}, {"mode": "fan"}]
+            self.unit.posts, [{"setPoint": "22", "mode": "econ"}, {"mode": "econ"}]
         )
         self.assertEqual(self.unit.state["setPoint"], "20")
 

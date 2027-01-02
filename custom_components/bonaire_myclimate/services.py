@@ -1,4 +1,4 @@
-"""The integration's actions: `set_zones` and `send_raw_command`."""
+"""The integration's actions: `set_climate`, `set_zones` and `send_raw_command`."""
 
 from collections.abc import Callable, Coroutine
 from functools import partial
@@ -12,15 +12,21 @@ from homeassistant.helpers import config_validation as cv
 from .compat import SERVICE_CALL_HAS_HASS
 from .const import (
     ATTR_CONFIG_ENTRY_ID,
+    ATTR_FAN_SPEED,
+    ATTR_LEVEL,
+    ATTR_MODE,
     ATTR_RAW_COMMAND,
+    ATTR_SYSTEM,
+    ATTR_TEMPERATURE,
     ATTR_ZONES,
     DOMAIN,
     SERVICE_SEND_RAW,
+    SERVICE_SET_CLIMATE,
     SERVICE_SET_ZONES,
 )
 from .coordinator import BonaireConfigEntry
 from .entity import current_zone, not_ready, send_command, translated_error
-from .myclimate import MyClimateError, commands
+from .myclimate import ApplianceType, MyClimateError, commands
 from .myclimate.const import FIELD_NAME_PATTERN
 from .schema import vol
 
@@ -58,9 +64,39 @@ def _not_none(value: Any) -> Any:
     return value
 
 
+_ZONES = vol.All(_not_none, cv.ensure_list, [cv.string])
+
 SET_ZONES_SCHEMA = vol.Schema(
     {
-        vol.Required(ATTR_ZONES): vol.All(_not_none, cv.ensure_list, [cv.string]),
+        vol.Required(ATTR_ZONES): _ZONES,
+        vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
+    }
+)
+
+
+def _whole_number(value: Any) -> int:
+    """A whole number, also as 3.0 or "3": a fraction is refused, not cut.
+
+    The range is checked with the mode, for one message.
+    """
+    try:
+        number = float(value)
+        whole = int(number)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise vol.Invalid("expected a whole number") from error
+    if whole != number:
+        raise vol.Invalid("expected a whole number")
+    return whole
+
+
+SET_CLIMATE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_SYSTEM): vol.All(cv.string, vol.Coerce(ApplianceType)),
+        vol.Required(ATTR_MODE): cv.string,
+        vol.Optional(ATTR_TEMPERATURE): _whole_number,
+        vol.Optional(ATTR_FAN_SPEED): vol.All(_whole_number, vol.Coerce(str)),
+        vol.Optional(ATTR_LEVEL): vol.All(_whole_number, vol.Coerce(str)),
+        vol.Optional(ATTR_ZONES): _ZONES,
         vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string,
     }
 )
@@ -111,14 +147,50 @@ async def _async_set_zones(call: ServiceCall) -> None:
     await _set_zones(call.hass, call)
 
 
+async def _set_climate(hass: HomeAssistant, call: ServiceCall) -> None:
+    """One change to this system and mode, with its settings and zones."""
+    coordinator = _loaded_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID)).runtime_data
+    zone = current_zone(coordinator)
+    installation = coordinator.data.state.installation
+    if installation is None:
+        raise not_ready()
+    await send_command(
+        coordinator,
+        partial(
+            commands.set_climate,
+            installation,
+            zone,
+            call.data[ATTR_SYSTEM],
+            call.data[ATTR_MODE],
+            set_point=call.data.get(ATTR_TEMPERATURE),
+            speed=call.data.get(ATTR_FAN_SPEED),
+            level=call.data.get(ATTR_LEVEL),
+            zone_ids=call.data.get(ATTR_ZONES),
+        ),
+    )
+
+
+async def _async_set_climate(call: ServiceCall) -> None:
+    await _set_climate(call.hass, call)
+
+
 def async_setup_services(hass: HomeAssistant) -> None:
     """Register the services once, from `async_setup`."""
-    # compat(2025.1): register _async_send_raw and _async_set_zones only
+    # compat(2025.1): register the _async_* handlers only
     send_raw: Callable[[ServiceCall], Coroutine[Any, Any, None]] = (
         _async_send_raw if SERVICE_CALL_HAS_HASS else partial(_send_raw, hass)
     )
     set_zones: Callable[[ServiceCall], Coroutine[Any, Any, None]] = (
         _async_set_zones if SERVICE_CALL_HAS_HASS else partial(_set_zones, hass)
+    )
+    set_climate: Callable[[ServiceCall], Coroutine[Any, Any, None]] = (
+        _async_set_climate if SERVICE_CALL_HAS_HASS else partial(_set_climate, hass)
+    )
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_SET_CLIMATE,
+        set_climate,
+        schema=SET_CLIMATE_SCHEMA,
     )
     hass.services.async_register(
         DOMAIN,
