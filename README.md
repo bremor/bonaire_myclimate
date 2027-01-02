@@ -39,9 +39,26 @@ cooling is supported from user reports but has not been tried on hardware.
 
 ## Setup
 
-**Settings > Devices & services > Add integration**, search for "Bonaire
-MyClimate" and submit. Home Assistant then looks for the unit, and
-keeps trying until it answers.
+**Settings > Devices & services > Add integration** and search for "Bonaire
+MyClimate".
+
+The form asks for one thing:
+
+- **IP address**: leave it empty to find the unit automatically, by a
+  broadcast on Home Assistant's networks. Give the unit's address if
+  automatic finding fails, which happens when the unit's Wi-Fi misses
+  broadcasts or the unit is on another subnet or VLAN. Then Home Assistant
+  looks only at that address, so give the unit a fixed address in your
+  router.
+
+Home Assistant then looks for the unit and waits up to 30 seconds for it.
+If no unit answers, the form says so; check the points under
+[Setup finds no unit](#setup-finds-no-unit) and submit again.
+
+To change the address later, or go back to automatic, select
+**Reconfigure** on the integration. Home Assistant keeps the new setting
+only if the unit answers with it. Reconfigure needs Home Assistant 2024.6
+or later; on an older release, delete the integration and add it again.
 
 ## Entities
 
@@ -121,18 +138,21 @@ control:
 ### Setup finds no unit
 
 The unit connects back to Home Assistant, so Home Assistant must be able to
-**send UDP broadcasts to port 10001** (to find the unit) and **receive TCP
-connections on port 10003** (the unit's connection). Firewalls and VLANs
-between the two must allow this, and in Docker Home Assistant needs host
-networking. Also check that no other app is connected to the unit.
+**send UDP to port 10001** (to find the unit: a broadcast, or the unit's
+address if you gave one) and **receive TCP connections on port 10003** (the
+unit's connection). Firewalls and VLANs between the two must allow this,
+and in Docker Home Assistant needs host networking. Broadcasts do not cross
+subnets: if the unit is on another one, give its IP address. Also check
+that no other app is connected to the unit.
 
 ### "Bonaire MyClimate cannot reach the unit"
 
 This notice appears under **Settings > Repairs** once the unit has not
 answered for about five minutes. Close any other app connected to the
 unit; if that does not help, switch the unit off at the wall for a few
-seconds to restart its Wi-Fi module. The notice clears by itself once the
-connection has held for about 30 seconds.
+seconds to restart its Wi-Fi module. If you gave the unit's IP address,
+check it has not changed, and change it with **Reconfigure** if it has. The
+notice clears by itself once the connection has held for about 30 seconds.
 
 ### "Bonaire MyClimate cannot use TCP port 10003"
 

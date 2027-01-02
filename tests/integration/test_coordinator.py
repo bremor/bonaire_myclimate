@@ -6,10 +6,11 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
-from homeassistant.const import EVENT_STATE_CHANGED, STATE_UNAVAILABLE
+from homeassistant.const import CONF_HOST, EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
 from custom_components.bonaire_myclimate.myclimate import (
     CommandError,
@@ -22,6 +23,7 @@ from tests.sim.unit import SimulatedUnit
 
 ADAPTERS = "homeassistant.components.network.async_get_adapters"
 SOURCE_IP = "homeassistant.components.network.async_get_source_ip"
+LOCAL_IP = "custom_components.bonaire_myclimate.coordinator.local_ip_for"
 LOGGER = "custom_components.bonaire_myclimate"
 REACHABLE_AGAIN = "The Bonaire MyClimate unit is reachable again"
 
@@ -68,6 +70,85 @@ async def test_targets_fall_back_to_source_ip(
         targets = await coordinator.async_discovery_targets()
 
     assert targets == [DiscoveryTarget("192.0.2.30", "255.255.255.255")]
+
+
+async def test_targets_with_a_host_are_only_the_unit(hass: HomeAssistant) -> None:
+    """A configured address is the only target: no broadcast besides it."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "192.0.2.50"})
+    entry.add_to_hass(hass)
+    coordinator = BonaireCoordinator(hass, entry, client_factory=MagicMock())
+
+    with (
+        patch(ADAPTERS, return_value=[adapter("192.0.2.30")]),
+        patch(LOCAL_IP, return_value="192.0.2.30") as local_ip,
+    ):
+        targets = await coordinator.async_discovery_targets()
+
+    assert targets == [DiscoveryTarget("192.0.2.30", "192.0.2.50")]
+    local_ip.assert_called_once_with("192.0.2.50")
+
+
+async def test_host_on_a_network_not_enabled_in_home_assistant(
+    hass: HomeAssistant,
+) -> None:
+    """The unit is told the address that reaches it, not an enabled one."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "198.51.100.50"})
+    entry.add_to_hass(hass)
+    coordinator = BonaireCoordinator(hass, entry, client_factory=MagicMock())
+    adapters = [adapter("192.0.2.30"), adapter("198.51.100.7", enabled=False)]
+
+    with (
+        patch(ADAPTERS, return_value=adapters),
+        patch(SOURCE_IP, return_value="192.0.2.30"),
+        patch(LOCAL_IP, return_value="198.51.100.7"),
+    ):
+        targets = await coordinator.async_discovery_targets()
+
+    assert targets == [DiscoveryTarget("198.51.100.7", "198.51.100.50")]
+
+
+async def test_host_without_a_route_has_no_target(hass: HomeAssistant) -> None:
+    """A network that is down is a failed attempt, tried again later."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: "192.0.2.50"})
+    entry.add_to_hass(hass)
+    coordinator = BonaireCoordinator(hass, entry, client_factory=MagicMock())
+
+    with patch(LOCAL_IP, side_effect=OSError("Network is unreachable")):
+        assert await coordinator.async_discovery_targets() == []
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (" 192.0.2.50 ", [DiscoveryTarget("192.0.2.30", "192.0.2.50")]),
+        ("", [DiscoveryTarget("192.0.2.30", "192.0.2.255")]),
+        ("unit.local", [DiscoveryTarget("192.0.2.30", "192.0.2.255")]),
+    ],
+)
+async def test_stored_host_is_checked(
+    hass: HomeAssistant,
+    caplog: pytest.LogCaptureFixture,
+    stored: str,
+    expected: list[DiscoveryTarget],
+) -> None:
+    """A host written without the form's check (another release, by hand)
+    is trimmed; one that cannot be the unit's falls back to automatic."""
+    entry = MockConfigEntry(domain=DOMAIN, data={CONF_HOST: stored})
+    entry.add_to_hass(hass)
+    coordinator = BonaireCoordinator(hass, entry, client_factory=MagicMock())
+
+    with (
+        patch(ADAPTERS, return_value=[adapter("192.0.2.30")]),
+        patch(LOCAL_IP, return_value="192.0.2.30"),
+        caplog.at_level(logging.WARNING, logger=LOGGER),
+    ):
+        first = await coordinator.async_discovery_targets()
+        second = await coordinator.async_discovery_targets()
+
+    assert first == second == expected
+    warnings = [r for r in caplog.records if "not an IPv4 address" in r.message]
+    # Warned once, not on every discovery attempt.
+    assert len(warnings) == (1 if stored.strip() == "unit.local" else 0)
 
 
 async def test_does_not_poll(

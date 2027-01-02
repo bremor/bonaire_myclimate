@@ -28,7 +28,10 @@ channel and the latest zone info.
 ## Connection life cycle
 
 1. **Discovery.** The session sends a UDP discovery request on port 10001
-   to each target the caller gives: a broadcast address, or the unit's own.
+   to each target the caller gives. The Home Assistant layer gives one per
+   network enabled in Home Assistant, to its broadcast address, or, when
+   the entry has the unit's address (`host`), only that address, from
+   whichever network reaches it: never both.
 2. **Connect back.** The unit connects to the TCP server on port 10003. Any
    address is accepted only while discovering; otherwise only the unit's.
 3. **Handshake.** The unit's discovery reply, then the installation and the
@@ -48,6 +51,10 @@ channel and the latest zone info.
    10 s for the first two minutes, then every 30 s, then every 60 s.
    After three failures in a row the entities become unavailable; they
    come back once a session is stable.
+8. **Stop.** The session ends with a delete; the unit closes the
+   connection a few seconds later. The config flow's connection test waits
+   for that close, at most 3 s, so the entry's setup right after finds the
+   unit free.
 
 The values are in `Timings`, and the Home Assistant layer's own in the
 coordinator's `Thresholds`; tests scale both down.
@@ -63,6 +70,18 @@ nothing else. A taken port 10003 is retried every 30 s
 with a Repairs issue; the coordinator starts and stops the client and owns
 that retry, so stopping ends it before the issue is cleared. The
 coordinator also sets the device's firmware version and serial.
+
+Reconfigure keeps a new address only if the unit answers with it. The
+running entry holds the port and the unit's one session, so the flow
+unloads it, tests the address with its own client, as when adding the
+unit, writes the address only once that client had a session, and
+reloads the entry whatever happened (not while Home Assistant stops).
+The data is written once, after the test, so a failure, a cancelled
+step, a reload or a restart leaves nothing to undo. The flow waits only
+on the client it owns. A second Reconfigure is refused until the first
+one's reload has finished, so it never races that reload for the port,
+and an entry being set up or unloaded is not tested, as Home Assistant
+cannot unload it then.
 
 ## Rules not to break
 

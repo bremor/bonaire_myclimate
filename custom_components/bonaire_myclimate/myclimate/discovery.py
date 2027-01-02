@@ -23,6 +23,17 @@ class DiscoveryTarget:
     port: int = PORT_DISCOVERY
 
 
+def local_ip_for(host: str) -> str:
+    """This machine's address on the way to `host`; OSError without a route.
+
+    Connecting a UDP socket only picks the route: nothing is sent.
+    """
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.connect((host, PORT_DISCOVERY))
+        local_ip: str = sock.getsockname()[0]
+    return local_ip
+
+
 async def send_discovery(target: DiscoveryTarget) -> None:
     """Send one discovery request from a fresh socket; raises OSError.
 
