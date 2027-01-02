@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN, NAME
-from tests.integration.common import sim_coordinator
+from tests.integration.common import set_up, sim_coordinator
 from tests.sim.unit import SimulatedUnit
 
 
@@ -71,6 +71,5 @@ async def loaded_entry(
     config_entry: MockConfigEntry,
     use_sim: None,
 ) -> MockConfigEntry:
-    assert await hass.config_entries.async_setup(config_entry.entry_id)
-    await hass.async_block_till_done()
+    await set_up(hass, config_entry)
     return config_entry

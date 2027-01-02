@@ -60,7 +60,27 @@ async def async_setup_entry(
     entry: BonaireConfigEntry,
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
-    async_add_entities([BonaireClimate(entry.runtime_data)])
+    coordinator = entry.runtime_data
+    added = False
+
+    @callback
+    def add_once_reported() -> None:
+        """Add the entity once the unit has reported what it has.
+
+        Not before: Home Assistant saves the entity's HVAC modes and shows
+        them while the entity is not loaded. Added early, the entity would
+        save only off, and an integration that reads the list once, at its
+        start (HomeKit Bridge), would offer nothing else.
+        """
+        nonlocal added
+        data = coordinator.data
+        if added or data.state.installation is None or data.zone is None:
+            return
+        added = True
+        async_add_entities([BonaireClimate(coordinator)])
+
+    add_once_reported()
+    entry.async_on_unload(coordinator.async_add_listener(add_once_reported))
 
 
 def _hvac_modes(installation: Installation | None) -> list[HVACMode]:
@@ -122,6 +142,11 @@ class BonaireClimate(BonaireEntity, ClimateEntity):
         self._set_temperature_attr("temperature_unit", UnitOfTemperature.CELSIUS)
         self._logged: set[str] = set()
         self._update_attributes()
+
+    @property
+    def available(self) -> bool:
+        # Nothing to show without zone info.
+        return super().available and self.coordinator.data.zone is not None
 
     @callback
     def _handle_coordinator_update(self) -> None:

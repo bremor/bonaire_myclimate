@@ -13,6 +13,7 @@ import sys
 from collections.abc import Generator
 
 import pytest
+from homeassistant.components import binary_sensor
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_platform
@@ -43,6 +44,11 @@ PLAIN_CALLBACK = entity_platform.AddEntitiesCallback
 
 # Fallback: (the release that made it unnecessary, the new path detected).
 DETECTIONS = {
+    # compat(2026.10): drop this entry
+    "binary_sensor_const": (
+        (2026, 10),
+        compat.BinarySensorDeviceClass.__module__.endswith(".const"),
+    ),
     # compat(2025.1): drop this entry
     "service_call_hass": ((2025, 1), compat.SERVICE_CALL_HAS_HASS),
     # compat(2026.11): drop this entry
@@ -84,12 +90,6 @@ def test_detection_matches_release(name: str) -> None:
     assert detected == (release <= HA), f"{name} on Home Assistant {HA}"
 
 
-# compat(2024.5): delete this test
-def test_error_reason_key_matches_release(config_entry: MockConfigEntry) -> None:
-    # The test-only fallback in common.assert_not_ready.
-    assert hasattr(config_entry, "error_reason_translation_key") == (HA >= (2024, 5))
-
-
 # compat(2024.12): delete this test
 def test_unreachable_error_matches_release() -> None:
     error = coordinator._unreachable_error()
@@ -113,6 +113,13 @@ def test_schema_falls_back_to_voluptuous(hide: pytest.MonkeyPatch) -> None:
     hide.setitem(sys.modules, "probatio", None)
     # From 2026.9 Home Assistant aliases `voluptuous` to probatio.
     assert importlib.reload(schema).vol is sys.modules["voluptuous"]
+
+
+# compat(2026.10): delete this test
+def test_binary_sensor_device_class_falls_back(hide: pytest.MonkeyPatch) -> None:
+    hide.setitem(sys.modules, "homeassistant.components.binary_sensor.const", None)
+    fallback = importlib.reload(compat).BinarySensorDeviceClass
+    assert fallback is binary_sensor.BinarySensorDeviceClass
 
 
 # compat(2025.3): delete this test

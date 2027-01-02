@@ -11,7 +11,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
 from custom_components.bonaire_myclimate.myclimate import MyClimateState
-from tests.integration.common import until
+from tests.integration.common import set_up, until
 from tests.sim.unit import SimulatedUnit
 
 ISSUE = "power_cycle_module"
@@ -118,8 +118,7 @@ async def test_cleared_by_a_setup_that_connects(
         await hass.async_block_till_done()
         assert issue(hass) is not None
 
-    assert await hass.config_entries.async_setup(loaded_entry.entry_id)
-    await hass.async_block_till_done()
+    await set_up(hass, loaded_entry)
 
     assert issue(hass) is None
 

@@ -12,11 +12,12 @@ MODEL: Final = "MyClimate"
 # change with the unit; the other unique IDs add a suffix to it.
 BASE_ID: Final = "Bonaire MyClimate"
 
-# How long setup waits for the unit, in seconds.
-CONNECT_TIMEOUT: Final = 30.0
-
 # The Repairs issue shown while the unit cannot be reached.
 ISSUE_POWER_CYCLE: Final = "power_cycle_module"
+
+# The Repairs issue while port 10003 is taken, and the retry interval (s).
+ISSUE_PORT_IN_USE: Final = "port_in_use"
+PORT_RETRY_INTERVAL: Final = 30.0
 
 SERVICE_SEND_RAW: Final = "send_raw_command"
 ATTR_RAW_COMMAND: Final = "raw_command"

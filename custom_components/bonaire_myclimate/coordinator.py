@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
@@ -18,7 +19,13 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .compat import COORDINATOR_TAKES_ENTRY, UPDATE_FAILED_TRANSLATES
-from .const import DOMAIN, ISSUE_POWER_CYCLE
+from .const import (
+    BASE_ID,
+    DOMAIN,
+    ISSUE_PORT_IN_USE,
+    ISSUE_POWER_CYCLE,
+    PORT_RETRY_INTERVAL,
+)
 from .myclimate import (
     DiscoveryTarget,
     MyClimateClient,
@@ -27,7 +34,7 @@ from .myclimate import (
     Timings,
     ZoneInfo,
 )
-from .myclimate.const import BROADCAST_ADDRESS
+from .myclimate.const import BROADCAST_ADDRESS, PORT_LOCAL
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -103,6 +110,9 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
     again. The power-cycle Repairs issue is raised once reconnecting has
     failed for `Thresholds.repair_after` (checked at each report), and cleared
     once a session has lasted `Timings.stable_after`.
+
+    It starts and stops the client, retrying the local port in the
+    background while it is taken.
     """
 
     config_entry: BonaireConfigEntry
@@ -136,6 +146,9 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
         self._timings = timings or Timings()
         self._thresholds = thresholds or Thresholds()
         self._was_unreachable = False
+        self._has_connected = False
+        self._device_shown: tuple[str | None, str | None] | None = None
+        self._port_task: asyncio.Task[None] | None = None
         self._client = client_factory(
             targets=self.async_discovery_targets,
             on_state=self._on_state,
@@ -147,8 +160,72 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
     def client(self) -> MyClimateClient:
         return self._client
 
+    @property
+    def listening(self) -> bool:
+        """Whether the client holds the local port."""
+        return self._client.started
+
     async def async_discovery_targets(self) -> list[DiscoveryTarget]:
         return await async_get_discovery_targets(self.hass)
+
+    async def async_start(self) -> None:
+        """Start the client; if the port is taken, retry in the background.
+
+        Retrying setup instead would remove the entities each time.
+        """
+        if await self._async_start_client():
+            return
+        _LOGGER.warning(
+            "TCP port %s is in use, so the MyClimate unit cannot connect back; "
+            "trying again every %.0f s",
+            PORT_LOCAL,
+            PORT_RETRY_INTERVAL,
+        )
+        self._port_task = self.config_entry.async_create_background_task(
+            self.hass, self._async_start_when_free(), "bonaire_myclimate port"
+        )
+
+    async def async_stop(self, *, wait_for_close: bool = False) -> None:
+        """Stop the port retry, then the client, then clear the port issue.
+
+        In that order, so a retry cannot raise the issue again.
+        `wait_for_close` waits for the unit to end the session.
+        """
+        task, self._port_task = self._port_task, None
+        try:
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            await self._client.stop(wait_for_close=wait_for_close)
+        finally:
+            ir.async_delete_issue(self.hass, DOMAIN, ISSUE_PORT_IN_USE)
+
+    async def _async_start_client(self) -> bool:
+        """Start the client; False, with a Repairs issue, while the port is taken."""
+        try:
+            await self._client.start()
+        except OSError:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_PORT_IN_USE,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_PORT_IN_USE,
+                translation_placeholders={"port": str(PORT_LOCAL)},
+            )
+            return False
+        ir.async_delete_issue(self.hass, DOMAIN, ISSUE_PORT_IN_USE)
+        return True
+
+    async def _async_start_when_free(self) -> None:
+        while True:
+            await asyncio.sleep(PORT_RETRY_INTERVAL)
+            if await self._async_start_client():
+                _LOGGER.info(
+                    "TCP port %s is free; looking for the MyClimate unit", PORT_LOCAL
+                )
+                return
 
     def _create_task(
         self,
@@ -167,6 +244,18 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
     def _unreachable(self, state: MyClimateState) -> bool:
         return state.reconnect_failures >= self._thresholds.unavailable_after_attempts
 
+    def reachable(self, state: MyClimateState) -> bool:
+        """Reached, and not within the failures that mark the unit lost.
+
+        A unit that has had a session stays reachable through a lost one,
+        as the other entities stay available: it ignores a few requests
+        now and then and connects back within seconds. A session that is
+        up but young after an outage still counts the earlier failures
+        until it has lasted `Timings.stable_after`.
+        """
+        reached = state.connected or self._has_connected
+        return reached and not self._unreachable(state)
+
     def _repair_due(self, state: MyClimateState) -> bool:
         since = state.failing_since
         return (
@@ -176,9 +265,14 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
 
     @callback
     def _on_state(self, state: MyClimateState) -> None:
+        # Not the installation: a handshake that fails after it leaves one
+        # behind with no session.
+        self._has_connected = self._has_connected or state.connected
+        self._update_device(state)
         self._update_power_cycle_issue(state)
         unreachable = self._unreachable(state)
         if unreachable:
+            # Kept current for the connectivity sensor.
             self.data = BonaireData.of(state)
             self.async_set_update_error(_unreachable_error())
         else:
@@ -188,6 +282,28 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
                 _LOGGER.info("The Bonaire MyClimate unit is reachable again")
             self.async_set_updated_data(BonaireData.of(state))
         self._was_unreachable = unreachable
+
+    def _update_device(self, state: MyClimateState) -> None:
+        """Set the unit's firmware version and serial on the device.
+
+        The entities are added before the unit reports them.
+        """
+        if (discovery := state.discovery) is None:
+            return
+        shown = (discovery.version or None, discovery.serial or None)
+        if shown == self._device_shown:
+            return
+        registry = dr.async_get(self.hass)
+        devices = dr.async_entries_for_config_entry(
+            registry, self.config_entry.entry_id
+        )
+        device = next((d for d in devices if (DOMAIN, BASE_ID) in d.identifiers), None)
+        if device is None:
+            return
+        self._device_shown = shown
+        registry.async_update_device(
+            device.id, sw_version=shown[0], serial_number=shown[1]
+        )
 
     def _update_power_cycle_issue(self, state: MyClimateState) -> None:
         """Suggest a power cycle while reconnecting keeps failing.

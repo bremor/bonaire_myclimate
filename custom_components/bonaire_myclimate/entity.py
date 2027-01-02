@@ -44,18 +44,12 @@ class BonaireEntity(CoordinatorEntity[BonaireCoordinator]):
         """`key` is the unique ID's suffix; None for the climate entity."""
         super().__init__(coordinator)
         self._attr_unique_id = BASE_ID if key is None else f"{BASE_ID}_{key}"
-        version: str | None = None
-        serial: str | None = None
-        if (discovery := coordinator.data.state.discovery) is not None:
-            version = discovery.version or None
-            serial = discovery.serial or None
+        # The firmware version and serial: set by the coordinator.
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, BASE_ID)},
             name=NAME,
             manufacturer=MANUFACTURER,
             model=MODEL,
-            sw_version=version,
-            serial_number=serial,
         )
 
     def _zone(self) -> ZoneInfo:

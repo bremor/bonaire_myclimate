@@ -146,6 +146,11 @@ class MyClimateClient:
                         force=True, connected=False, pending=MappingProxyType({})
                     )
 
+    @property
+    def started(self) -> bool:
+        """Listening on the local port and not stopped."""
+        return self._started and not self._stopped
+
     async def wait_ready(self) -> MyClimateState:
         """Wait for a live session; the caller bounds it with a timeout."""
         await self._ready.wait()

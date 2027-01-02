@@ -10,6 +10,10 @@
     }
   },
   "issues": {
+    "port_in_use": {
+      "title": "Bonaire MyClimate cannot use TCP port {port}",
+      "description": "TCP port {port} is in use, so the MyClimate unit cannot connect back. Another integration, or another Home Assistant on the same host, is using it. This notice clears within 30 seconds of the port coming free."
+    },
     "power_cycle_module": {
       "title": "Bonaire MyClimate cannot reach the unit",
       "description": "The unit has not answered for about five minutes. It allows one local connection at a time: first close any other app connected to it. If that does not help, power-cycle the Wi-Fi module (switch the unit off at the wall for a few seconds). This notice clears once the connection has held for about 30 seconds."
@@ -54,12 +58,6 @@
     },
     "unreachable": {
       "message": "Cannot reach the MyClimate unit."
-    },
-    "port_in_use": {
-      "message": "TCP port {port} is already in use, so the MyClimate unit cannot connect back. Another integration, or another Home Assistant on the same host, is using it."
-    },
-    "no_response": {
-      "message": "The MyClimate unit did not answer. Check that it is powered on and on the same network, and that no other app is connected to it."
     },
     "not_loaded": {
       "message": "Bonaire MyClimate is not set up or not loaded."

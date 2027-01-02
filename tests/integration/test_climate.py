@@ -26,6 +26,7 @@ from homeassistant.const import (
     ATTR_TEMPERATURE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
+    STATE_UNAVAILABLE,
     STATE_UNKNOWN,
     UnitOfTemperature,
 )
@@ -37,7 +38,7 @@ from custom_components.bonaire_myclimate import climate as climate_module
 from custom_components.bonaire_myclimate.climate import BonaireClimate
 from custom_components.bonaire_myclimate.const import DOMAIN
 from tests.integration import common
-from tests.integration.common import ENTITY_ID, external, until
+from tests.integration.common import ENTITY_ID, external, set_up, until
 from tests.sim.unit import SimulatedUnit
 
 HEAT_COOL_MODES = [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.FAN_ONLY]
@@ -271,6 +272,7 @@ async def test_without_zone_info_nothing_is_shown(
     hass: HomeAssistant,
     loaded_entry: MockConfigEntry,
 ) -> None:
+    """Unavailable, as before the unit has reported."""
     coordinator = loaded_entry.runtime_data
     assert climate(hass).attributes["current_temperature"] == 21
 
@@ -278,8 +280,8 @@ async def test_without_zone_info_nothing_is_shown(
     await hass.async_block_till_done()
 
     state = climate(hass)
-    assert state.state == STATE_UNKNOWN
-    assert state.attributes["current_temperature"] is None
+    assert state.state == STATE_UNAVAILABLE
+    assert "current_temperature" not in state.attributes
 
 
 async def test_current_mode_is_always_in_the_mode_list(
@@ -831,8 +833,7 @@ async def test_set_temperature_with_cool_after_a_waiting_heat_mode(
 ) -> None:
     # A window, so the heat mode is still waiting when cool is chosen.
     with patch.object(common, "FAST", replace(common.FAST, merge_window=0.5)):
-        assert await hass.config_entries.async_setup(config_entry.entry_id)
-        await hass.async_block_till_done()
+        await set_up(hass, config_entry)
 
     boost = asyncio.ensure_future(call(hass, SERVICE_SET_FAN_MODE, fan_mode="boost"))
     await asyncio.sleep(0.05)

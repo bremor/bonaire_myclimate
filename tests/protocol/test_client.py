@@ -176,6 +176,14 @@ class TestLifecycle(ClientTestCase):
         async with asyncio.timeout(2):
             await client.wait_ready()
 
+    async def test_started_while_listening(self):
+        client = self.make_client()
+        self.assertFalse(client.started)
+        await client.start()
+        self.assertTrue(client.started)
+        await client.stop()
+        self.assertFalse(client.started)
+
     async def test_stop_before_session_reports_disconnected(self):
         client = self.make_client()
         await client.start()
