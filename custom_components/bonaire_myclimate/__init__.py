@@ -12,7 +12,11 @@ from .const import DOMAIN, ISSUE_PORT_IN_USE, ISSUE_POWER_CYCLE
 from .coordinator import BonaireConfigEntry, BonaireCoordinator, BonaireData
 from .services import async_setup_services
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.CLIMATE]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.CLIMATE,
+    Platform.SWITCH,
+]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 

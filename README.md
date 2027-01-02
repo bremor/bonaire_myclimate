@@ -15,6 +15,7 @@ protocol as far as it is known is in [docs/protocol.md](docs/protocol.md).
 - One climate entity for the whole system: on/off, heat, cool and fan only,
   the target temperature, zones as presets, and heat modes and fan speeds as
   fan modes.
+- One switch per zone, named after the zones on the unit.
 - Whether Home Assistant can reach the unit.
 - Only the modes your unit has, detected from its installation.
 - Changes made at the wall controller show up within seconds.
@@ -65,6 +66,13 @@ or later; on an older release, delete the integration and add it again.
 - `climate.bonaire_myclimate`: the whole system. Its presets are the
   combinations of your zones, such as `1,2`; its fan modes are `econ`,
   `thermo` and `boost` for heat, and otherwise the fan speeds.
+- `switch.bonaire_myclimate_zone_<n>`: one per zone, named after the zone
+  on the unit. A zone renamed on the unit shows after a reload. An
+  appliance with a single zone has no switch, unless `Common` is listed
+  beside it. `Common` is the whole system rather than a zone: it is always
+  on and has no switch, so the other zones can all be off. A switch is
+  unavailable while the appliance in use does not serve its zone, or once
+  the zone is gone from the unit; delete it then if you no longer need it.
 - `binary_sensor.bonaire_myclimate_connectivity`: on while Home Assistant
   can reach the unit (diagnostic). It stays available when everything
   else is not, so it is the one to use in an alert. A session that is lost
@@ -76,6 +84,23 @@ The entity IDs are fixed and do not depend on the unit's serial, so a
 replaced Wi-Fi module just works.
 
 ## Services
+
+### `bonaire_myclimate.set_zones`
+
+Turns on exactly the given zones and turns the others off, as one change.
+Use it to change zones from an automation or script: the switches show only
+the new zones throughout, and when every new zone is higher-numbered than
+every old one, Home Assistant turns the old and new zones on together for a
+moment so the fan does not cut out.
+
+```yaml
+action: bonaire_myclimate.set_zones
+data:
+  zones: ["2"]
+```
+
+`Common` is not given: it is always on, so `zones: []` turns every other
+zone off. On a system without `Common`, at least one zone must stay on.
 
 ### `bonaire_myclimate.send_raw_command`
 

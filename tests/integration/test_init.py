@@ -154,7 +154,7 @@ async def test_loads_without_the_unit(
     config_entry: MockConfigEntry,
     unit: SimulatedUnit,
 ) -> None:
-    """The sensor off; no climate entity yet."""
+    """The sensor off; no climate entity and no switches yet."""
     with patch(
         "custom_components.bonaire_myclimate.BonaireCoordinator",
         sim_coordinator(unit, connect=False),
@@ -164,6 +164,7 @@ async def test_loads_without_the_unit(
 
     assert config_entry.state is ConfigEntryState.LOADED
     assert hass.states.get(ENTITY_ID) is None
+    assert hass.states.async_entity_ids("switch") == []
     connectivity = hass.states.get(CONNECTIVITY_ID)
     assert connectivity is not None
     assert connectivity.state == STATE_OFF
@@ -182,6 +183,8 @@ async def test_fixed_ids(
     }
     assert registered == {
         (UNIQUE_ID, ENTITY_ID),
+        (f"{UNIQUE_ID}_zone_1", "switch.bonaire_myclimate_zone_1"),
+        (f"{UNIQUE_ID}_zone_2", "switch.bonaire_myclimate_zone_2"),
         (
             f"{UNIQUE_ID}_connectivity",
             "binary_sensor.bonaire_myclimate_connectivity",

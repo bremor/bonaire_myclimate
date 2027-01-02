@@ -1,5 +1,18 @@
 {
+  "entity": {
+    "switch": {
+      "zone": {
+        "default": "mdi:home-outline",
+        "state": {
+          "on": "mdi:home-thermometer"
+        }
+      }
+    }
+  },
   "services": {
+    "set_zones": {
+      "service": "mdi:home-switch"
+    },
     "send_raw_command": {
       "service": "mdi:console"
     }

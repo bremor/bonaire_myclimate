@@ -22,6 +22,7 @@ class InvalidCommandReason(StrEnum):
     TEMPERATURE_NEEDS_MODE = "temperature_needs_mode"
     TEMPERATURE_NOT_SETTABLE = "temperature_not_settable"
     UNSUPPORTED = "unsupported"
+    ZONE_UNAVAILABLE = "zone_unavailable"
 
 
 class MyClimateError(Exception):

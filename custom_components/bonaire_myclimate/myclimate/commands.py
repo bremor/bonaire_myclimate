@@ -2,12 +2,12 @@
 confirm them against what the unit reports."""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from types import MappingProxyType
 
 from .const import FAN_SPEEDS
 from .errors import CommandNotAppliedError, InvalidCommandError, InvalidCommandReason
-from .models import ApplianceType, Installation, ZoneInfo
+from .models import COMMON_ZONE, ApplianceType, Installation, ZoneInfo
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -208,30 +208,57 @@ def join_zones(zone_ids: set[str]) -> str:
     return ",".join(sorted(zone_ids))
 
 
-def _check_zone_change(zone: ZoneInfo, zone_id: str) -> None:
-    if not zone_id or "," in zone_id:
+def _check_zone_change(zone: ZoneInfo, zone_ids: Iterable[str]) -> set[str]:
+    """The zone ids as a set, refused if invalid, or while off."""
+    wanted = set(zone_ids)
+    if any(not zone_id or "," in zone_id for zone_id in wanted):
         raise InvalidCommandError(
-            InvalidCommandReason.UNSUPPORTED, f"Invalid zone id {zone_id!r}"
+            InvalidCommandReason.UNSUPPORTED, f"Invalid zone ids {sorted(wanted)!r}"
         )
     if not zone.is_on:
         raise InvalidCommandError(
             InvalidCommandReason.SYSTEM_OFF, "Zones cannot change while off"
         )
+    return wanted
 
 
 def zone_on(zone: ZoneInfo, zone_id: str) -> dict[str, str]:
-    _check_zone_change(zone, zone_id)
+    _check_zone_change(zone, [zone_id])
     return {"zoneList": join_zones({*zone.zone_list, zone_id})}
 
 
 def zone_off(zone: ZoneInfo, zone_id: str) -> dict[str, str]:
-    _check_zone_change(zone, zone_id)
+    _check_zone_change(zone, [zone_id])
     remaining = set(zone.zone_list) - {zone_id}
     if not remaining:
         raise InvalidCommandError(
             InvalidCommandReason.LAST_ZONE, "The last active zone cannot be off"
         )
     return {"zoneList": join_zones(remaining)}
+
+
+def set_zones(
+    installation: Installation, zone: ZoneInfo, zone_ids: Iterable[str]
+) -> dict[str, str]:
+    """Exactly these zones on, the others off, as one change.
+
+    Common is no zone to switch: it is always on, so it stays in the list,
+    and no zones at all leaves only Common on.
+    """
+    wanted = _check_zone_change(zone, zone_ids)
+    offered = installation.offered_zones(zone)
+    if not wanted <= set(offered):
+        raise InvalidCommandError(
+            InvalidCommandReason.ZONE_UNAVAILABLE,
+            f"Zones {sorted(wanted - set(offered))!r} are not offered for {zone.type}",
+        )
+    if COMMON_ZONE in zone.zone_list:
+        wanted.add(COMMON_ZONE)
+    if not wanted:
+        raise InvalidCommandError(
+            InvalidCommandReason.LAST_ZONE, "The last active zone cannot be off"
+        )
+    return {"zoneList": join_zones(wanted)}
 
 
 def same_field(name: str, reported: str | None, wanted: str | None) -> bool:

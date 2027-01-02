@@ -1,3 +1,16 @@
+set_zones:
+  fields:
+    zones:
+      required: true
+      example: '["2"]'
+      selector:
+        text:
+          multiple: true
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: bonaire_myclimate
 send_raw_command:
   fields:
     raw_command:
