@@ -25,6 +25,7 @@ class TestDeviceServer(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.received: list[tuple[int, str]] = []
         self.disconnects: list[int] = []
+        self.raw: list[tuple[str, bytes]] = []
         self.server = DeviceServer(
             lambda generation, root: self.received.append(
                 (generation, root.findtext("response"))
@@ -32,6 +33,7 @@ class TestDeviceServer(unittest.IsolatedAsyncioTestCase):
             self.disconnects.append,
             host=HOST,
             port=0,
+            on_raw=lambda direction, data: self.raw.append((direction, data)),
         )
         await self.server.start()
         self.writers: list[asyncio.StreamWriter] = []
@@ -184,6 +186,26 @@ class TestDeviceServer(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(replacement.port, port)
         finally:
             await replacement.stop()
+
+    async def test_raw_hook_sees_both_directions(self):
+        reader, writer = await self.connect()
+
+        await self.write(writer, DISCOVERY)
+        await until(lambda: self.received)
+        self.server.send(b"hello")
+        await asyncio.wait_for(reader.readexactly(5), 2.0)
+
+        self.assertEqual(self.raw, [("in", DISCOVERY), ("out", b"hello")])
+
+    async def test_raw_hook_error_is_logged(self):
+        def broken(direction, data):
+            raise RuntimeError("boom")
+
+        self.server._on_raw = broken
+        _reader, writer = await self.connect()
+        with self.assertLogs("myclimate.server", "ERROR"):
+            await self.write(writer, DISCOVERY)
+            await until(lambda: self.received)
 
     async def test_peer_rule_rejects_unknown_host(self):
         self.server.set_device_address(OTHER_HOST)

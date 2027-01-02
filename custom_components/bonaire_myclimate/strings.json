@@ -9,6 +9,12 @@
       "single_instance_allowed": "Bonaire MyClimate is already configured. Only one system is supported."
     }
   },
+  "issues": {
+    "power_cycle_module": {
+      "title": "Bonaire MyClimate cannot reach the unit",
+      "description": "The unit has not answered for about five minutes. It allows one local connection at a time: first close any other app connected to it. If that does not help, power-cycle the Wi-Fi module (switch the unit off at the wall for a few seconds). This notice clears once the connection has held for about 30 seconds."
+    }
+  },
   "exceptions": {
     "invalid_key": {
       "message": "A raw command field name must start with a letter and contain only letters, digits and underscores."

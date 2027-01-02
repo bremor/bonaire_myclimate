@@ -6,9 +6,10 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CONNECT_TIMEOUT, DOMAIN
+from .const import CONNECT_TIMEOUT, DOMAIN, ISSUE_POWER_CYCLE
 from .coordinator import BonaireConfigEntry, BonaireCoordinator, BonaireData
 from .myclimate.const import PORT_LOCAL
 from .services import async_setup_services
@@ -67,4 +68,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: BonaireConfigEntry) -> b
 
 async def async_unload_entry(hass: HomeAssistant, entry: BonaireConfigEntry) -> bool:
     """Unload the platforms; the client stops through `async_on_unload`."""
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded and entry.disabled_by is not None:
+        # Stopped first: its last report could raise the notice again.
+        await entry.runtime_data.client.stop()
+        ir.async_delete_issue(hass, DOMAIN, ISSUE_POWER_CYCLE)
+    return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: BonaireConfigEntry) -> None:
+    """Deleting the integration leaves no notice behind."""
+    ir.async_delete_issue(hass, DOMAIN, ISSUE_POWER_CYCLE)

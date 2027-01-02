@@ -7,13 +7,14 @@ reported through one callback with an immutable snapshot.
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
 from . import commands
-from .const import PORT_LOCAL
+from .const import IP_MASK, IPV4_PATTERN, PORT_LOCAL
 from .messages import DiscoveryReply
 from .models import Installation, ZoneInfo
 from .queue import CommandQueue
@@ -24,17 +25,21 @@ from .timings import Timings
 
 _LOGGER = logging.getLogger(__name__)
 
+_SERIAL = re.compile(r"(<serial>)[^<]*(</serial>)")
+_MASK = "***"
+
 
 @dataclass(frozen=True)
 class MyClimateState:
     """What is known about the unit.
 
-    `reconnect_failures` counts failed attempts to reconnect in a row. A
-    session lost before it has lasted `Timings.stable_after` counts as a
-    failed attempt; the count resets only once a session has lasted that
-    long. `pending` holds the requested fields of the commands not
-    yet finished (later values win), to show over `zone_info` until the
-    unit confirms or refuses them.
+    `reconnect_failures` counts failed attempts to reconnect in a row, and
+    `failing_since` is when the first of them started (`time.monotonic()`),
+    or None. A session lost before it has lasted `Timings.stable_after`
+    counts as a failed attempt; both reset only once a session has lasted
+    that long. `pending` holds the requested fields of the commands not yet
+    finished (later values win), to show over `zone_info` until the unit
+    confirms or refuses them.
     """
 
     installation: Installation | None = None
@@ -42,6 +47,7 @@ class MyClimateState:
     discovery: DiscoveryReply | None = None
     connected: bool = False
     reconnect_failures: int = 0
+    failing_since: float | None = None
     pending: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
 
@@ -73,6 +79,7 @@ class MyClimateClient:
             create_task=create_task,
             on_zone_info=self._zone_info_received,
             on_change=self._session_changed,
+            on_raw=self._log_message,
             timings=timings,
             server_factory=server_factory,
             local_port=local_port,
@@ -175,6 +182,7 @@ class MyClimateClient:
             discovery=session.discovery,
             connected=session.connected,
             reconnect_failures=session.reconnect_failures,
+            failing_since=session.failing_since,
         )
 
     def _pending_changed(self, pending: Mapping[str, str]) -> None:
@@ -205,6 +213,19 @@ class MyClimateClient:
         # installation, once the session is live.
         if self._session.connected:
             self._publish(force=True)
+
+    def _log_message(self, direction: str, data: bytes) -> None:
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            text = self._mask(data.decode(errors="replace"))
+            _LOGGER.debug("%s: %s", direction, text)
+
+    def _mask(self, text: str) -> str:
+        text = _SERIAL.sub(rf"\g<1>{_MASK}\g<2>", text)
+        text = IPV4_PATTERN.sub(IP_MASK, text)
+        discovery = self._session.discovery
+        if discovery is not None and discovery.serial:
+            text = text.replace(discovery.serial, _MASK)
+        return text
 
     def _publish(self, *, force: bool = False, **changes: Any) -> None:
         state = replace(self._state, **changes)

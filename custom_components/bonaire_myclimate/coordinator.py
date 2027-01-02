@@ -3,6 +3,7 @@
 import asyncio
 import ipaddress
 import logging
+import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
@@ -10,13 +11,14 @@ from typing import Any
 from homeassistant.components import network
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
 
 from .compat import COORDINATOR_TAKES_ENTRY, UPDATE_FAILED_TRANSLATES
-from .const import DOMAIN
+from .const import DOMAIN, ISSUE_POWER_CYCLE
 from .myclimate import (
     DiscoveryTarget,
     MyClimateClient,
@@ -43,6 +45,8 @@ class Thresholds:
     # Entities become unavailable after this many failed reconnects in a
     # row, not on one lost session.
     unavailable_after_attempts: int = 3
+    # Reconnecting failing this long suggests power-cycling the Wi-Fi module.
+    repair_after: float = 300.0
 
 
 async def async_get_discovery_targets(hass: HomeAssistant) -> list[DiscoveryTarget]:
@@ -96,7 +100,9 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
     unless the data changed meanwhile. Entities become unavailable only
     once reconnecting has failed `Thresholds.unavailable_after_attempts` times,
     not on one lost session; one line is logged when the unit is reachable
-    again.
+    again. The power-cycle Repairs issue is raised once reconnecting has
+    failed for `Thresholds.repair_after` (checked at each report), and cleared
+    once a session has lasted `Timings.stable_after`.
     """
 
     config_entry: BonaireConfigEntry
@@ -161,8 +167,16 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
     def _unreachable(self, state: MyClimateState) -> bool:
         return state.reconnect_failures >= self._thresholds.unavailable_after_attempts
 
+    def _repair_due(self, state: MyClimateState) -> bool:
+        since = state.failing_since
+        return (
+            since is not None
+            and time.monotonic() - since >= self._thresholds.repair_after
+        )
+
     @callback
     def _on_state(self, state: MyClimateState) -> None:
+        self._update_power_cycle_issue(state)
         unreachable = self._unreachable(state)
         if unreachable:
             self.data = BonaireData.of(state)
@@ -174,6 +188,26 @@ class BonaireCoordinator(DataUpdateCoordinator[BonaireData]):
                 _LOGGER.info("The Bonaire MyClimate unit is reachable again")
             self.async_set_updated_data(BonaireData.of(state))
         self._was_unreachable = unreachable
+
+    def _update_power_cycle_issue(self, state: MyClimateState) -> None:
+        """Suggest a power cycle while reconnecting keeps failing.
+
+        A session clears the issue only once it has lasted, and a new
+        coordinator's first failures leave it alone: it may be from before
+        a reload.
+        """
+        if state.connected:
+            if state.failing_since is None:
+                ir.async_delete_issue(self.hass, DOMAIN, ISSUE_POWER_CYCLE)
+        elif self._repair_due(state):
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                ISSUE_POWER_CYCLE,
+                is_fixable=False,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key=ISSUE_POWER_CYCLE,
+            )
 
     async def _async_update_data(self) -> BonaireData:
         if self._unreachable(self._client.state):

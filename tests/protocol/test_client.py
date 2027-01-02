@@ -238,6 +238,27 @@ class TestLifecycle(ClientTestCase):
         self.assertEqual(self.states[-1], self.states[-2])
 
 
+class TestTraffic(ClientTestCase):
+    async def test_traffic_logged_masked(self):
+        with self.assertLogs("myclimate.client", "DEBUG") as logs:
+            await self.start()
+        traffic = [line for line in logs.output if "myclimate.client:out: " in line]
+        self.assertTrue(traffic)
+        self.assertTrue(any("<serial>***</serial>" in line for line in logs.output))
+        self.assertFalse(any(SERIAL in line or HOST in line for line in logs.output))
+
+
+class TestFailingSince(ClientTestCase):
+    async def test_failing_since_while_reconnecting(self):
+        before = time.monotonic()
+        client = await self.start()
+        self.assertIsNone(client.state.failing_since)
+        self.unit.tcp_port = 0  # never connects back again
+        self.unit.close_session()
+        await until(lambda: client.state.reconnect_failures >= 1)
+        self.assertGreaterEqual(client.state.failing_since, before)
+
+
 class TestCommands(ClientTestCase):
     async def test_send_updates_state(self):
         client = await self.start()

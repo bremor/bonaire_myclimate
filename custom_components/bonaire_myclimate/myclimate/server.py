@@ -15,6 +15,7 @@ _LOGGER = logging.getLogger(__name__)
 CLOSE_TIMEOUT = 2.0
 
 MessageHandler = Callable[[int, ET.Element], None]
+RawHandler = Callable[[str, bytes], None]
 
 
 class DeviceServer:
@@ -32,6 +33,9 @@ class DeviceServer:
     does not disturb the live connection. The caller allows any peer only
     while it is discovering, since the unit connects from the address it
     reports in its discovery reply.
+
+    `on_raw("in" | "out", data)` sees every framed message received (before
+    decoding, so malformed ones too) and every `send`.
     """
 
     def __init__(
@@ -41,9 +45,11 @@ class DeviceServer:
         *,
         host: str | None = None,
         port: int = PORT_LOCAL,
+        on_raw: RawHandler | None = None,
     ) -> None:
         self._on_message = on_message
         self._on_disconnect = on_disconnect
+        self._on_raw = on_raw
         self._host = host
         self._port = port
         self._listener: asyncio.Server | None = None
@@ -129,6 +135,15 @@ class DeviceServer:
         if connection is None or connection.transport.is_closing():
             raise NotConnectedError
         connection.transport.write(data)
+        self._raw("out", data)
+
+    def _raw(self, direction: str, data: bytes) -> None:
+        if self._on_raw is None:
+            return
+        try:
+            self._on_raw(direction, data)
+        except Exception:
+            _LOGGER.exception("Error logging a MyClimate message")
 
     def close_connection(self) -> None:
         """Close the live connection, if any."""
@@ -147,6 +162,7 @@ class DeviceServer:
         for message in connection.framer.feed(data):
             if connection is not self._current:
                 return
+            self._raw("in", message)
             root = decode(message)
             if root is None:
                 continue
