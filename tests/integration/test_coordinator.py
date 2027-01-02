@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 from homeassistant.const import CONF_HOST, EVENT_STATE_CHANGED, STATE_UNAVAILABLE
 from homeassistant.core import Event, HomeAssistant, callback
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
@@ -19,6 +18,7 @@ from custom_components.bonaire_myclimate.myclimate import (
     MyClimateState,
 )
 from tests.integration.common import ENTITY_ID, until
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 ADAPTERS = "homeassistant.components.network.async_get_adapters"

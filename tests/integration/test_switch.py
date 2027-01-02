@@ -16,10 +16,10 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN
 from tests.integration.common import SERIAL, UNIQUE_ID, external, set_up, until
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 

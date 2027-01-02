@@ -9,6 +9,9 @@ select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+# Home Assistant puts httpx2 in place of httpx, which fails once respx's own
+# pytest plugin has imported httpx. The test plugin asks for this.
+addopts = "-p no:respx"
 testpaths = ["tests/integration"]
 
 # One coverage run feeds one report: CI runs the protocol unittests under

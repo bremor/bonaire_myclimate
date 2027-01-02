@@ -18,7 +18,6 @@ from homeassistant.const import CONF_HOST, MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.config_flow import (
     RECONFIGURE_TESTING,
@@ -34,6 +33,7 @@ from tests.integration.common import (
     sim_coordinator,
     until,
 )
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 

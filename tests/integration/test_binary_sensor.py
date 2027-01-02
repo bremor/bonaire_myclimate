@@ -11,13 +11,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import Event, HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.compat import BinarySensorDeviceClass
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
 from custom_components.bonaire_myclimate.myclimate import MyClimateState
 from tests.integration.common import ENTITY_ID as CLIMATE_ID
 from tests.integration.common import UNIQUE_ID, set_up, until
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 ENTITY_ID = "binary_sensor.bonaire_myclimate_connectivity"

@@ -6,12 +6,12 @@ from unittest.mock import MagicMock, patch
 from homeassistant.config_entries import ConfigEntryDisabler
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
 from custom_components.bonaire_myclimate.myclimate import MyClimateState
 from tests.integration.common import set_up, until
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 ISSUE = "power_cycle_module"
