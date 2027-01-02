@@ -87,9 +87,12 @@ jobs:
           # 2026.9.4: probatio; last before binary_sensor.const.
           # compat(2026.10): drop the 2026.9 leg
           - {ha: "2026.9", ha_version: "2026.9.4", released: "2026-09-30", plugin: "0.13.367", python: "3.14"}
-          # The newest the test plugin supports (requirements_test.txt),
-          # 2026.10.4: last before the native climate temperature names.
-          - {ha: latest, ha_version: "2026.10.4", plugin: "", python: "3.14"}
+          # 2026.10.4: last before the native climate temperature names and
+          # Home Assistant's own test plugin.
+          # compat(2026.11): drop the 2026.10 leg
+          - {ha: "2026.10", ha_version: "2026.10.4", released: "2026-10-31", plugin: "0.13.375", python: "3.14"}
+          # The newest the test plugin supports (requirements_test.txt).
+          - {ha: latest, ha_version: "2026.12.4", plugin: "", python: "3.14"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
