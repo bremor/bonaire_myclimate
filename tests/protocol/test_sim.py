@@ -172,6 +172,21 @@ class TestPosts(unittest.TestCase):
         unit.apply_post({"system": "on", "zoneList": "2"})
         self.assertEqual(unit.state["zoneList"], "2")
 
+    def test_swap_from_lower_to_higher_zones_trips_the_flag(self):
+        unit = SimulatedUnit()  # heat, zones 1,2
+        unit.apply_post({"zoneList": "2"})
+        unit.apply_post({"zoneList": "1"})
+        self.assertFalse(unit.fan_off_bug_triggered)
+        unit.apply_post({"zoneList": "2"})
+        self.assertTrue(unit.fan_off_bug_triggered)
+
+    def test_type_switch_with_zones_trips_the_flag_too(self):
+        unit = SimulatedUnit()  # heat, zones 1,2
+        unit.apply_post({"zoneList": "1"})
+        unit.apply_post({"system": "on", "type": "cool", "zoneList": "2"})
+        self.assertEqual(unit.state["zoneList"], "2")
+        self.assertTrue(unit.fan_off_bug_triggered)
+
 
 if __name__ == "__main__":
     unittest.main()

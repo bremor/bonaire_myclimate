@@ -6,8 +6,10 @@ over TCP and answers requests with the captured timings (scaled by
 left without requests for `idle_limit`: no more pushes, and a reset at the
 next request, as a real unit does. Posts are taken as a real unit takes
 them: each type keeps its own mode and set point, and zone changes while
-off are acknowledged but not applied. It uses only the standard library,
-so it does not depend on the code under test.
+off are acknowledged but not applied. It records when a zone change would
+turn the fan off, as a direct swap from lower zones to higher ones does.
+It uses only the standard library, so it does not depend on the code under
+test.
 """
 
 import asyncio
@@ -30,7 +32,6 @@ INSTALLATION_DELAY = 1.4
 ZONE_INFO_DELAY = 1.3
 # About a second on a real unit.
 ACK_DELAY = 1.0
-_ACK_OK = b"<myclimate><response>postzoneinfo</response><result>ok</result></myclimate>"
 PUSH_CYCLE = 22.5
 # The unit drops a session left without requests for about four minutes
 # (issue #24).
@@ -49,6 +50,10 @@ class SimulatedUnit:
     - `posts`: every posted command's fields, in order.
     - `answer_posts = False`: posts are recorded but neither applied nor
       acknowledged.
+    - `ack_script`: (delay before `time_scale`, result) for the next acks;
+      a result of None sends no ack at all.
+    - `fan_off_bug_triggered`: a zone change went straight from lower
+      zones to higher ones, with none in common.
     - `close_session()`: drop the connection now.
     - `close_after_delete = False`: the connection stays open after a
       delete.
@@ -85,6 +90,8 @@ class SimulatedUnit:
         self.received: list[bytes] = []
         self.posts: list[dict[str, str]] = []
         self.answer_posts = True
+        self.ack_script: list[tuple[float, str | None]] = []
+        self.fan_off_bug_triggered = False
         self.close_after_delete = True
         self.connections = 0
         self._transport: asyncio.DatagramTransport | None = None
@@ -201,8 +208,15 @@ class SimulatedUnit:
         for key, value in fields.items():
             if key != "zoneList":
                 self.state[key] = value
-        if "zoneList" in fields and self.state.get("system") != "off":
-            self.state["zoneList"] = fields["zoneList"]
+        if "zoneList" not in fields or self.state.get("system") == "off":
+            return
+        current = _numbered(self.state.get("zoneList", ""))
+        wanted = _numbered(fields["zoneList"])
+        # Zones change in number order, so going up leaves none on for a
+        # moment.
+        if current and wanted and max(current) < min(wanted):
+            self.fan_off_bug_triggered = True
+        self.state["zoneList"] = fields["zoneList"]
 
     # -- discovery and connection -------------------------------------
 
@@ -324,8 +338,23 @@ class SimulatedUnit:
             self.posts.append(fields)
             if not self.answer_posts:
                 return
-            self.apply_post(fields)
-            await self._send(_ACK_OK, ACK_DELAY)
+            if self.ack_script:
+                delay, result = self.ack_script.pop(0)
+            else:
+                delay, result = ACK_DELAY, "ok"
+            if result == "ok":
+                self.apply_post(fields)
+            if result is None:
+                return
+            ack = (
+                "<myclimate><response>postzoneinfo</response>"
+                f"<result>{result}</result></myclimate>"
+            ).encode()
+            await self._send(ack, delay)
+
+
+def _numbered(zone_list: str) -> set[int]:
+    return {int(zone) for zone in zone_list.split(",") if zone.isdigit()}
 
 
 class _DiscoveryListener(asyncio.DatagramProtocol):

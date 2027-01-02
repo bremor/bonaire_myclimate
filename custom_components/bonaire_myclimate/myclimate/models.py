@@ -4,6 +4,14 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from enum import StrEnum
 
+# Post fields the unit remembers per type: a type switch restores the new
+# type's own values for those it does not set. The zone selection is shared
+# by all types, so it is not one of them.
+PER_TYPE_FIELDS = ("mode", "setPoint")
+
+# The system as a whole, listed as a zone: always on.
+COMMON_ZONE = "Common"
+
 
 class ApplianceType(StrEnum):
     """The kinds of appliance a unit can drive."""

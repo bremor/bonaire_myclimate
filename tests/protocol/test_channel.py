@@ -117,8 +117,9 @@ class TestSilence(ChannelTestCase):
             replace(FAST, command_ack_timeout=0.02, response_timeout=0.02)
         )
         channel.open(1)
-        with self.assertRaisesRegex(ConnectionLost, "no acknowledgement"):
+        with self.assertRaisesRegex(ConnectionLost, "no acknowledgement") as raised:
             await channel.post({"setPoint": "24"})
+        self.assertTrue(raised.exception.sent)
         self.assertEqual(self.silences, [1])
         self.assertIsNone(channel.generation)
         channel.open(2)
@@ -234,28 +235,43 @@ class TestAskAgain(ChannelTestCase):
 
 class TestConnection(ChannelTestCase):
     async def test_not_live_sends_nothing(self):
-        with self.assertRaisesRegex(ConnectionLost, "not connected"):
+        with self.assertRaisesRegex(ConnectionLost, "not connected") as raised:
             await self.channel.post({"setPoint": "24"})
+        self.assertFalse(raised.exception.sent)
         self.assertEqual(self.sent, [])
 
     async def test_failed_send_closes_the_channel(self):
         self.channel.open(1)
         self.fail_sends = True
-        with self.assertRaisesRegex(ConnectionLost, "not connected"):
+        with self.assertRaisesRegex(ConnectionLost, "not connected") as raised:
             await self.channel.get_zone_info()
+        self.assertFalse(raised.exception.sent)
         self.assertIsNone(self.channel.generation)
 
     async def test_loss_fails_the_request_in_flight(self):
         self.channel.open(1)
         task = await self.asked(self.channel.post({"setPoint": "24"}))
         self.channel.close()
-        with self.assertRaisesRegex(ConnectionLost, "connection lost"):
+        with self.assertRaisesRegex(ConnectionLost, "connection lost") as raised:
             await task
+        self.assertTrue(raised.exception.sent)
         self.assertEqual(self.silences, [])
         self.channel.open(2)
         task = await self.asked(self.channel.post({"setPoint": "24"}))
         self.channel.ack_received(2, ack())
         await task
+
+    async def test_wait_live(self):
+        waiter = asyncio.ensure_future(self.channel.wait_live())
+        await asyncio.sleep(0)
+        self.assertFalse(waiter.done())
+        self.channel.open(1)
+        await waiter
+        self.channel.close()
+        waiter = asyncio.ensure_future(self.channel.wait_live())
+        await asyncio.sleep(0)
+        self.assertFalse(waiter.done())
+        waiter.cancel()
 
 
 class TestKeepAlive(ChannelTestCase):
