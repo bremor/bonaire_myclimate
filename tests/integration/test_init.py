@@ -17,7 +17,6 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN, ISSUE_PORT_IN_USE, NAME
 from custom_components.bonaire_myclimate.coordinator import BonaireCoordinator
@@ -30,6 +29,7 @@ from tests.integration.common import (
     sim_coordinator,
     until,
 )
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 COMPONENT = Path(__file__).parents[2] / "custom_components" / "bonaire_myclimate"

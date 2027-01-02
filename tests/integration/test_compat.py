@@ -17,7 +17,6 @@ from homeassistant.components import binary_sensor
 from homeassistant.const import MAJOR_VERSION, MINOR_VERSION
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_platform
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate import (
     climate,
@@ -38,6 +37,7 @@ from tests.compat_markers import (
     scan,
     untested_old_sides,
 )
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 HA = (MAJOR_VERSION, MINOR_VERSION)

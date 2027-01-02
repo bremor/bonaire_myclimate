@@ -38,13 +38,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate import climate as climate_module
 from custom_components.bonaire_myclimate.climate import BonaireClimate
 from custom_components.bonaire_myclimate.const import DOMAIN
 from tests.integration import common
 from tests.integration.common import ENTITY_ID, external, set_up, until
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 HEAT_COOL_MODES = [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.FAN_ONLY]

@@ -6,11 +6,11 @@ import pytest
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.bonaire_myclimate.const import DOMAIN
 from custom_components.bonaire_myclimate.schema import vol
 from tests.integration.common import external, set_up, until
+from tests.integration.plugin import MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 SERVICE = "send_raw_command"

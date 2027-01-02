@@ -11,7 +11,8 @@ python -I -m unittest discover -s tests/scripts -t .
 ```
 
 The Home Assistant layer is tested in CI with
-`pytest-homeassistant-custom-component` (see `requirements_test.txt` and
+`pytest-homeassistant`, or `pytest-homeassistant-custom-component` before Home
+Assistant 2026.11 (see `requirements_test.txt` and
 `.github/workflows/ci.yml`). CI also runs ruff, mypy, hassfest and the HACS
 checks, and fails below 95% coverage on the newest Home Assistant.
 

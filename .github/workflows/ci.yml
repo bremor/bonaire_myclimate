@@ -7,6 +7,10 @@ on:
     - cron: "0 12 * * 4" # weekly, for the analytics report
   workflow_dispatch:
 
+# No job writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
@@ -87,32 +91,43 @@ jobs:
           # 2026.9.4: probatio; last before binary_sensor.const.
           # compat(2026.10): drop the 2026.9 leg
           - {ha: "2026.9", ha_version: "2026.9.4", released: "2026-09-30", plugin: "0.13.367", python: "3.14"}
-          # The newest the test plugin supports (requirements_test.txt),
-          # 2026.10.4: last before the native climate temperature names.
-          - {ha: latest, ha_version: "2026.10.4", plugin: "", python: "3.14"}
+          # 2026.10.4: last before the native climate temperature names and
+          # Home Assistant's own test plugin.
+          # compat(2026.11): drop the 2026.10 leg
+          - {ha: "2026.10", ha_version: "2026.10.4", released: "2026-10-31", plugin: "0.13.375", python: "3.14"}
+          # 2026.11.3: the native climate temperature names and the plugin.
+          # compat(2026.12): drop the 2026.11 leg
+          - {ha: "2026.11", ha_version: "2026.11.3", released: "2026-11-30", plugin: "2026.11.3", python: "3.14"}
+          # The newest: the release requirements_test.txt pins.
+          - {ha: latest, python: "3.14"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       # The plugin pins its Home Assistant; that release's constraints pin
-      # the rest as it shipped, which the plugin's own fixtures expect.
+      # the rest as it shipped, which the plugin's own fixtures expect. The
+      # plugin has Home Assistant's version, so an update changes one line.
       - if: matrix.ha == 'latest'
-        run: >-
-          pip install -r requirements_test.txt
-          -c https://raw.githubusercontent.com/home-assistant/core/${{ matrix.ha_version }}/homeassistant/package_constraints.txt
+        run: |
+          version=$(sed -n 's/^pytest-homeassistant==//p' requirements_test.txt)
+          pip install -r requirements_test.txt -c "https://raw.githubusercontent.com/home-assistant/core/$version/homeassistant/package_constraints.txt"
       # Older plugins pin a mypy-dev alpha that PyPI no longer has, and the
       # tests do not use it: install the plugin alone, then what it requires
       # without mypy-dev. What the constraints leave open is resolved as it
       # was when that release shipped ("released"): newer releases of it
       # break the older Home Assistant (josepy 2 breaks its acme). tzdata
       # brings the US/Pacific zone the plugin sets, which the runner's own
-      # time zone database no longer has.
+      # time zone database no longer has. Version 0.x is the plugin from
+      # before Home Assistant had its own.
+      # compat(2026.11): always install pytest-homeassistant
       - if: matrix.ha != 'latest'
+        env:
+          PLUGIN: ${{ startsWith(matrix.plugin, '0.') && 'pytest-homeassistant-custom-component' || 'pytest-homeassistant' }}
         run: |
           pip install uv
-          pip install --no-deps pytest-homeassistant-custom-component==${{ matrix.plugin }}
-          python -c "from importlib.metadata import requires; print('\n'.join(r for r in requires('pytest-homeassistant-custom-component') if not r.startswith('mypy-dev')))" > plugin-requirements.txt
+          pip install --no-deps "$PLUGIN==${{ matrix.plugin }}"
+          python -c "import os; from importlib.metadata import requires; print('\n'.join(r for r in requires(os.environ['PLUGIN']) if 'extra ==' not in r and not r.startswith('mypy-dev')))" > plugin-requirements.txt
           curl -sSfL -o constraints.txt https://raw.githubusercontent.com/home-assistant/core/${{ matrix.ha_version }}/homeassistant/package_constraints.txt
           uv pip install --system --exclude-newer ${{ matrix.released }} -r plugin-requirements.txt tzdata -c constraints.txt
       # One coverage report for the protocol unittests and the Home

@@ -7,8 +7,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.typing import ClientSessionGenerator
 
 from custom_components.bonaire_myclimate import repairs
 from custom_components.bonaire_myclimate.const import (
@@ -18,6 +16,7 @@ from custom_components.bonaire_myclimate.const import (
     UPGRADING_URL,
 )
 from tests.integration.common import set_up
+from tests.integration.plugin import ClientSessionGenerator, MockConfigEntry
 from tests.sim.unit import SimulatedUnit
 
 # The repairs REST API, the same at every supported Home Assistant.
