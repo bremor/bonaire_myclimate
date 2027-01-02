@@ -7,6 +7,10 @@ on:
     - cron: "0 12 * * 4" # weekly, for the analytics report
   workflow_dispatch:
 
+# No job writes to the repository.
+permissions:
+  contents: read
+
 jobs:
   lint:
     runs-on: ubuntu-latest
