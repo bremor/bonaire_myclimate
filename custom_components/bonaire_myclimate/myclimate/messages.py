@@ -1,0 +1,111 @@
+"""Decode and classify MyClimate XML messages."""
+
+import logging
+import xml.etree.ElementTree as ET
+from enum import StrEnum
+
+from .const import MAX_MESSAGE_SIZE
+
+_LOGGER = logging.getLogger(__name__)
+
+
+class MessageFramer:
+    """Split the device's TCP byte stream into complete XML documents."""
+
+    _START = b"<myclimate"
+    _END = b"</myclimate>"
+    _WHITESPACE = b" \t\r\n"
+
+    def __init__(self, max_size: int = MAX_MESSAGE_SIZE) -> None:
+        self._max_size = max_size
+        self._buffer = bytearray()
+
+    def feed(self, data: bytes) -> list[bytes]:
+        """Add received bytes and return every message now complete, in order."""
+        self._buffer.extend(data)
+        found: list[bytes] = []
+        buffer = self._buffer
+
+        while buffer:
+            whitespace = len(buffer) - len(buffer.lstrip(self._WHITESPACE))
+            if whitespace:
+                del buffer[:whitespace]
+                if not buffer:
+                    break
+
+            start = buffer.find(self._START)
+            if start == -1:
+                if len(buffer) > self._max_size:
+                    _LOGGER.warning(
+                        "Discarding %s bytes without a MyClimate XML start tag",
+                        len(buffer),
+                    )
+                    buffer.clear()
+                break
+
+            if start:
+                prefix = bytes(buffer[:start])
+                _LOGGER.warning(
+                    "Discarding %s bytes before a MyClimate XML message: "
+                    "repr=%r hex=%s",
+                    start,
+                    prefix,
+                    prefix.hex(" "),
+                )
+                del buffer[:start]
+
+            end = buffer.find(self._END)
+            if end == -1:
+                if len(buffer) > self._max_size:
+                    _LOGGER.warning(
+                        "Discarding oversized incomplete MyClimate XML message"
+                    )
+                    buffer.clear()
+                break
+
+            # A message cut short is followed by the next one's start tag.
+            last = buffer.rfind(self._START, 0, end)
+            if last > 0:
+                _LOGGER.warning(
+                    "Discarding %s bytes of an incomplete MyClimate XML message",
+                    last,
+                )
+                del buffer[:last]
+                end -= last
+
+            end += len(self._END)
+            found.append(bytes(buffer[:end]))
+            del buffer[:end]
+
+        return found
+
+
+class MessageType(StrEnum):
+    """Kinds of message the device sends."""
+
+    INSTALLATION = "installation"
+    ZONE_INFO = "zone_info"
+    UNKNOWN = "unknown"
+
+
+def decode(data: bytes) -> ET.Element | None:
+    """Parse one XML document; log a warning and return None if malformed.
+
+    Bytes that are not UTF-8 become U+FFFD, so a stray one in a zone name
+    does not cost the whole message.
+    """
+    try:
+        return ET.fromstring(data.decode(errors="replace"))
+    except ET.ParseError as error:
+        _LOGGER.warning("Ignoring malformed MyClimate XML message: %s", error)
+        return None
+
+
+def classify(root: ET.Element) -> MessageType:
+    """Work out what kind of message this is."""
+    response = root.findtext("response")
+    if response == "installation":
+        return MessageType.INSTALLATION
+    if response == "getzoneinfo" or root.findtext("post") == "postzoneinfo":
+        return MessageType.ZONE_INFO
+    return MessageType.UNKNOWN

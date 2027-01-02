@@ -1,0 +1,13 @@
+[tool.ruff]
+# The oldest Python the protocol package supports.
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "ASYNC", "SIM", "RUF"]
+
+[tool.mypy]
+strict = true
+# Checked as the top-level `myclimate` package, as its tests import it.
+mypy_path = "custom_components/bonaire_myclimate"
+explicit_package_bases = true
+files = ["custom_components/bonaire_myclimate/myclimate"]
