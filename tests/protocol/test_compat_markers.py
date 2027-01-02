@@ -18,6 +18,7 @@ from tests.compat_markers import (
     Marker,
     describe_gaps,
     expired,
+    list_markers,
     minimum,
     pinned_legs,
     pinned_versions,
@@ -110,6 +111,17 @@ class TestMechanism(unittest.TestCase):
         self.assertEqual(len(malformed), 2)
         self.assertTrue(malformed[0].startswith("tests/a.py:1: "))
         self.assertTrue(malformed[1].startswith("tests/b.py:1: "))
+
+    def test_markers_counted_per_release(self) -> None:
+        root = self.tree(
+            {
+                "tests/a.py": "x = 1  # " + "compat(2025.3): one\n",
+                "tests/b.py": "x = 1  # " + "compat(2024.12): two\n",
+                "tests/c.py": "x = 1  # " + "compat(2025.3): three\n",
+            },
+            floor="2024.1.0",
+        )
+        self.assertEqual(list_markers(root), [((2024, 12), 1), ((2025, 3), 2)])
 
 
 class TestOldSides(unittest.TestCase):

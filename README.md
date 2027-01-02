@@ -117,6 +117,96 @@ data:
     zoneList: "1,2"
 ```
 
+## Use cases
+
+- Warm the house before you get up, or cool it before you get home.
+- Turn the system off when everyone has left.
+- Heat or cool only the rooms in use, by switching zones from a schedule.
+- Get told when Home Assistant loses the unit, instead of finding out when
+  the house is cold.
+
+## Examples
+
+Turn the heating on at 6:30 on weekdays:
+
+```yaml
+automation:
+  - alias: "Heat before getting up"
+    triggers:
+      - trigger: time
+        at: "06:30:00"
+    conditions:
+      - condition: time
+        weekday: [mon, tue, wed, thu, fri]
+    actions:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.bonaire_myclimate
+        data:
+          hvac_mode: heat
+          temperature: 21
+```
+
+Turn the system off when everyone has left:
+
+```yaml
+automation:
+  - alias: "Off when the house is empty"
+    triggers:
+      - trigger: numeric_state
+        entity_id: zone.home
+        below: 1
+    actions:
+      - action: climate.turn_off
+        target:
+          entity_id: climate.bonaire_myclimate
+```
+
+Get a notification when the unit cannot be reached for ten minutes:
+
+```yaml
+automation:
+  - alias: "Bonaire unreachable"
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bonaire_myclimate_connectivity
+        to: "off"
+        for: "00:10:00"
+    actions:
+      - action: notify.notify
+        data:
+          message: "Home Assistant cannot reach the Bonaire unit."
+```
+
+## Data updates
+
+The unit reports its state by itself, so changes made at the wall
+controller show within seconds; Home Assistant does not poll. When the
+unit has been quiet for 30 seconds, Home Assistant asks it for its state
+to check the connection. Each command is confirmed against the unit's
+next report. If the unit cannot be reached, Home Assistant tries again
+every 10 seconds at first, slowing to once a minute.
+
+## Known limitations
+
+- Only one app can be connected to the unit at a time, so no other app can
+  control the unit locally while Home Assistant is connected.
+- Celsius only, and one unit per network.
+- Turning the system off and on several times in quick succession sends
+  each change in turn, so the unit can take a few seconds to settle.
+- A zone renamed on the unit shows its new name after a reload.
+- Evaporative cooling has not been tested on hardware.
+
+## Removing the integration
+
+1. Go to **Settings > Devices & services > Bonaire MyClimate**, open the
+   menu and select **Delete**.
+2. If you installed it through HACS, remove it there too; otherwise delete
+   `custom_components/bonaire_myclimate`. Restart Home Assistant.
+
+Nothing on the unit needs undoing: once Home Assistant lets go of the
+connection, other apps can connect again.
+
 ## Using "Simple Thermostat"
 
 The [Simple Thermostat](https://github.com/nervetattoo/simple-thermostat)

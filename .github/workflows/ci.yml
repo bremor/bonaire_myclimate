@@ -3,6 +3,8 @@ name: CI
 on:
   push:
   pull_request:
+  schedule:
+    - cron: "0 12 * * 4" # weekly, for the analytics report
   workflow_dispatch:
 
 jobs:
@@ -131,7 +133,8 @@ jobs:
       - if: matrix.ha != 'latest'
         run: pytest -v
 
-  # Stdlib only, no pip install: keeps the protocol package free of HA.
+  # Stdlib only, no pip install: keeps the protocol package and the
+  # scripts free of HA.
   # Every Python a supported Home Assistant runs on: 3.12 (2024.4-2025.1)
   # to 3.14 (2026.3 onwards).
   # compat(2025.2): drop 3.12
@@ -148,6 +151,19 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -B -m unittest discover -s tests/protocol -t .
+      - run: python -B -m unittest discover -s tests/scripts -t .
+
+  # Report only, on scheduled runs: never fails the workflow.
+  analytics:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - run: python -B script/analytics_report.py
 
   hassfest:
     runs-on: ubuntu-latest
