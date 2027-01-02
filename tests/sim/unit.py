@@ -57,6 +57,7 @@ class SimulatedUnit:
     - `close_session()`: drop the connection now.
     - `close_after_delete = False`: the connection stays open after a
       delete.
+    - `push_now()`: push the current state now, as the cycle does.
     - `close_after`: close each connection this long after it is made
       (before `time_scale`); None never does.
     - `idle_limit`: see the module docstring; None keeps every session.
@@ -139,6 +140,11 @@ class SimulatedUnit:
         writer, self._writer = self._writer, None
         if writer is not None:
             writer.close()
+
+    def push_now(self) -> None:
+        """Push the current state now, unless the session is dead."""
+        if not self._is_dead():
+            self._write(self.zone_info_xml(push=True))
 
     def _load_state(self, data: bytes) -> None:
         root = ET.fromstring(data.decode())
@@ -286,8 +292,7 @@ class SimulatedUnit:
             await asyncio.sleep(self.push_cycle * self.time_scale)
             if self._writer is not writer:
                 return
-            if not self._is_dead():
-                self._write(self.zone_info_xml(push=True))
+            self.push_now()
 
     async def _close_after(self, writer: asyncio.StreamWriter) -> None:
         assert self.close_after is not None
