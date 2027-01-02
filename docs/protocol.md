@@ -68,7 +68,9 @@ Request: `<myclimate><get>installation</get></myclimate>`
 
 An appliance is present only if its `zoneList` is not empty: the unit above
 has no evap. A system without zones lists the single zone `Common`
-(issues #14, #30).
+(issues #14, #30). `Common` is the system as a whole, not a zone, and
+cannot be turned off. It may also be listed beside numbered zones
+(`Common,1,2`).
 
 ### Zone info
 
@@ -90,6 +92,19 @@ Request: `<myclimate><get>getzoneinfo</get></myclimate>`
 A push, sent unasked, has the same fields with `<post>postzoneinfo</post>`
 in place of `<response>getzoneinfo</response>`. Fields other than `system`
 may be absent.
+
+### Command and ack
+
+```xml
+<myclimate><post>postzoneinfo</post><setPoint>21</setPoint></myclimate>
+```
+
+```xml
+<myclimate><response>postzoneinfo</response><result>ok</result></myclimate>
+```
+
+Any subset of the zone info fields may be posted. The ack names no post:
+messages carry no request id.
 
 ### Delete
 
@@ -117,6 +132,11 @@ may be absent.
 | evap | `manual`, `fan` | – | `1`–`8` |
 | evap | `boost` | – | `8` |
 
+Each type remembers its own mode and set point, restored when switching
+back to it; the zone selection is shared by all types. Zone changes sent
+while off are acknowledged but not applied, and a zone change sent in
+`program` keeps `program`.
+
 ## Session
 
 - Handshake: the unit connects a few seconds after the discovery broadcast,
@@ -129,6 +149,12 @@ may be absent.
 - Ignored requests: every hour or two, the unit ignores a `getzoneinfo`
   even though the session is still working. Asking again on the same
   connection can get an answer (seen on an evap unit, PR #48).
+- Commands: the unit acknowledges a post within about a second. It answers
+  requests in order, so the zone info asked for after an ack shows the
+  command; a push may still carry the state from before it.
+- An ack is no proof that a field was applied; the zone info after it
+  shows what the unit did. For example, a change made at the wall at the
+  same moment can win.
 - Delete: the unit pushes zone info once more, then closes the connection.
 
 ## Unknowns
@@ -137,4 +163,5 @@ may be absent.
 - Whether a request soon after the pushes stop revives an idle session.
 - Why the unit occasionally ignores a request, and whether asking again
   always gets an answer.
+- What a result other than `ok` looks like: none has been seen.
 - Whether evap `thermo`'s `setPoint` is a level rather than °C (PR #42).

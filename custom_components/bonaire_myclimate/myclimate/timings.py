@@ -10,8 +10,11 @@ class Timings:
     discovery_timeout: float = 10.0
     response_timeout: float = 5.0
     # The unit sometimes ignores a request on a working session, so ask
-    # this many times before treating the session as lost.
+    # this many times before treating the session as lost. A command is
+    # sent once per session.
     zone_info_attempts: int = 3
+    # The unit usually acknowledges a post within about a second.
+    command_ack_timeout: float = 3.0
     # A live session with no request for this long gets a zone info
     # request: the unit stops serving a session left idle for about 4
     # minutes (see docs/protocol.md).

@@ -59,6 +59,9 @@ class Installation:
         }
         return cls(zones=zones, zone_names=zone_names)
 
+    def has(self, appliance: ApplianceType) -> bool:
+        return bool(self.zones.get(appliance))
+
 
 @dataclass(frozen=True)
 class ZoneInfo:
@@ -99,3 +102,11 @@ class ZoneInfo:
             zone_list=_zones(raw.get("zoneList")),
             raw=raw,
         )
+
+    @property
+    def is_on(self) -> bool:
+        return self.system == "on"
+
+    def field(self, name: str) -> str | None:
+        """Raw protocol value of a post field."""
+        return self.raw.get(name)

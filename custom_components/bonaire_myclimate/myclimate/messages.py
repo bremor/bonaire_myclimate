@@ -2,10 +2,13 @@
 
 import logging
 import xml.etree.ElementTree as ET
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from xml.sax.saxutils import escape
 
-from .const import MAX_MESSAGE_SIZE
+from .const import FIELD_NAME_PATTERN, MAX_MESSAGE_SIZE
+from .errors import InvalidCommandError, InvalidCommandReason
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +98,7 @@ class MessageType(StrEnum):
     DISCOVERY = "discovery"
     INSTALLATION = "installation"
     ZONE_INFO = "zone_info"
+    COMMAND_RESULT = "command_result"
     UNKNOWN = "unknown"
 
 
@@ -120,7 +124,14 @@ def classify(root: ET.Element) -> MessageType:
         return MessageType.INSTALLATION
     if response == "getzoneinfo" or root.findtext("post") == "postzoneinfo":
         return MessageType.ZONE_INFO
+    if response == "postzoneinfo":
+        return MessageType.COMMAND_RESULT
     return MessageType.UNKNOWN
+
+
+def command_ok(root: ET.Element) -> bool:
+    """Return True if a command result reports success."""
+    return root.findtext("result") == "ok"
 
 
 @dataclass(frozen=True)
@@ -143,3 +154,14 @@ class DiscoveryReply:
 def build_discovery(local_ip: str) -> bytes:
     """The discovery request, asking the unit to connect back to `local_ip`."""
     return _DISCOVERY_REQUEST.format(local_ip).encode()
+
+
+def build_post(fields: Mapping[str, str]) -> bytes:
+    """Build a postzoneinfo command; keys are checked, values XML-escaped."""
+    for key in fields:
+        if not FIELD_NAME_PATTERN.fullmatch(key):
+            raise InvalidCommandError(
+                InvalidCommandReason.INVALID_KEY, f"Invalid field name: {key!r}"
+            )
+    body = "".join(f"<{key}>{escape(value)}</{key}>" for key, value in fields.items())
+    return f"<myclimate><post>postzoneinfo</post>{body}</myclimate>".encode()

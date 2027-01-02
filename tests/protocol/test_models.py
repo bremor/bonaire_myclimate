@@ -35,6 +35,8 @@ class TestInstallation(unittest.TestCase):
             },
         )
         self.assertEqual(inst.zone_names, {"1": "Living Rooms", "2": "Bedrooms"})
+        self.assertTrue(inst.has(ApplianceType.HEAT))
+        self.assertFalse(inst.has(ApplianceType.EVAP))
 
     def test_common_only(self):
         inst = installation("installation_common.xml")
@@ -73,6 +75,8 @@ class TestZoneInfo(unittest.TestCase):
         self.assertEqual(info.set_point, 22)
         self.assertEqual(info.zone_list, ("1", "2"))
         self.assertEqual(info.raw["setPoint"], "22")
+        self.assertEqual(info.field("setPoint"), "22")
+        self.assertIsNone(info.field("fanSpeed"))
 
     def test_fan_speed(self):
         self.assertEqual(zone_info("zoneinfo_heat_fan.xml").fan_speed, "4")
@@ -87,8 +91,11 @@ class TestZoneInfo(unittest.TestCase):
         self.assertEqual(info.mode, "program")
         self.assertEqual(info.set_point, 10)
 
-    def test_off(self):
-        self.assertEqual(zone_info("zoneinfo_off.xml").system, "off")
+    def test_on_and_off(self):
+        self.assertTrue(zone_info("zoneinfo_heat.xml").is_on)
+        off = zone_info("zoneinfo_off.xml")
+        self.assertEqual(off.system, "off")
+        self.assertFalse(off.is_on)
 
     def test_push_form_parses(self):
         info = zone_info("push_cool.xml")
