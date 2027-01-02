@@ -7,7 +7,7 @@ on:
 
 env:
   # Lint only the protocol package and its tests.
-  LINT_PATHS: custom_components/bonaire_myclimate/myclimate tests/protocol tests/fixtures
+  LINT_PATHS: custom_components/bonaire_myclimate/myclimate tests/protocol tests/fixtures tests/sim
 
 jobs:
   lint:
