@@ -94,19 +94,20 @@ jobs:
           # 2026.11.3: the native climate temperature names and the plugin.
           # compat(2026.12): drop the 2026.11 leg
           - {ha: "2026.11", ha_version: "2026.11.3", released: "2026-11-30", plugin: "2026.11.3", python: "3.14"}
-          # The newest the test plugin supports (requirements_test.txt).
-          - {ha: latest, ha_version: "2026.12.4", plugin: "", python: "3.14"}
+          # The newest: the release requirements_test.txt pins.
+          - {ha: latest, python: "3.14"}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       # The plugin pins its Home Assistant; that release's constraints pin
-      # the rest as it shipped, which the plugin's own fixtures expect.
+      # the rest as it shipped, which the plugin's own fixtures expect. The
+      # plugin has Home Assistant's version, so an update changes one line.
       - if: matrix.ha == 'latest'
-        run: >-
-          pip install -r requirements_test.txt
-          -c https://raw.githubusercontent.com/home-assistant/core/${{ matrix.ha_version }}/homeassistant/package_constraints.txt
+        run: |
+          version=$(sed -n 's/^pytest-homeassistant==//p' requirements_test.txt)
+          pip install -r requirements_test.txt -c "https://raw.githubusercontent.com/home-assistant/core/$version/homeassistant/package_constraints.txt"
       # Older plugins pin a mypy-dev alpha that PyPI no longer has, and the
       # tests do not use it: install the plugin alone, then what it requires
       # without mypy-dev. What the constraints leave open is resolved as it
